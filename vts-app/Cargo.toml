@@ -1,0 +1,21 @@
+[package]
+name = "vts-app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.104"
+ash = "0.38.0"
+ash-window = "0.13.0"
+egui = "0.36.1"
+egui-ash-renderer = "0.13.0"
+egui-winit = "0.36.1"
+env_logger = "0.11.11"
+log = "0.4.34"
+raw-window-handle = "0.6.2"
+rfd = "0.17.2"
+vts-media = { version = "0.1.0", path = "../vts-media" }
+vts-render = { version = "0.1.0", path = "../vts-render" }
+vts-tracking = { version = "0.1.0", path = "../vts-tracking" }
+vts-vrm = { version = "0.1.0", path = "../vts-vrm" }
+winit = "0.30.13"

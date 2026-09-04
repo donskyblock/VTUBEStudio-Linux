@@ -1,0 +1,13 @@
+[package]
+name = "vts-tracking"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.104"
+image = "0.25.10"
+log = "0.4.34"
+nokhwa = { version = "0.10.11", features = ["input-native", "output-threaded"] }
+
+[dev-dependencies]
+env_logger = "0.11.11"
