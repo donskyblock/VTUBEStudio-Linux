@@ -13,6 +13,19 @@ pub struct Frame {
     pub rgba: Vec<u8>,
 }
 
+/// Decodes a single static image (png/jpg/bmp/webp/... - anything the `image` crate supports)
+/// into one RGBA8 frame. Unlike `BackgroundPlayer`, there's no playback loop or background
+/// thread - this is a one-shot decode for a static-image backdrop, called once when the user
+/// picks a file.
+pub fn load_image_backdrop(path: impl AsRef<Path>) -> Result<Frame> {
+    let path = path.as_ref();
+    let rgba = image::open(path)
+        .map_err(|e| anyhow!("decoding image {}: {e}", path.display()))?
+        .into_rgba8();
+    let (width, height) = rgba.dimensions();
+    Ok(Frame { width: width as usize, height: height as usize, rgba: rgba.into_raw() })
+}
+
 /// Decodes a video/gif file in a background thread, pacing output to the file's own timestamps
 /// and looping forever. Call `try_recv` once per render frame to pick up the latest decoded
 /// frame without blocking the render loop.
@@ -149,4 +162,32 @@ fn decode_loop(path: &Path, sender: &SyncSender<Frame>, stop: &AtomicBool) -> Re
         // EOF: loop back to the top and reopen the file to play again from the start.
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_image_backdrop;
+
+    #[test]
+    fn decodes_a_static_image_into_a_matching_rgba_frame() {
+        let path = std::env::temp_dir().join("vts_media_test_image_load.png");
+        let img = image::RgbaImage::from_fn(4, 3, |x, _y| {
+            if x < 2 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 255, 0, 128]) }
+        });
+        img.save(&path).unwrap();
+
+        let frame = load_image_backdrop(&path).unwrap();
+        assert_eq!(frame.width, 4);
+        assert_eq!(frame.height, 3);
+        assert_eq!(frame.rgba.len(), 4 * 3 * 4);
+        assert_eq!(&frame.rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&frame.rgba[8..12], &[0, 255, 0, 128]);
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn missing_file_is_a_clean_error_not_a_panic() {
+        assert!(load_image_backdrop("/nonexistent/path/to/nothing.png").is_err());
+    }
 }

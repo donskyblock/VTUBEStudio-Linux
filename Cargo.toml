@@ -5,7 +5,10 @@ members = [
     "vts-render",
     "vts-media",
     "vts-tracking",
+    "vts-vcam",
     "vts-vrm",
+    "vts-net",
+    "vts-config",
 ]
 
 [workspace.package]
@@ -13,3 +16,13 @@ edition = "2021"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# `package."*"` above only covers third-party dependencies - Cargo excludes workspace members
+# from wildcard profile overrides by design. vts-vcam's compositor does per-pixel nested-loop
+# CPU work (resize + alpha blend at up to 1280x720 every frame the virtual camera is on); left at
+# the workspace's base debug opt-level (0), that alone measured ~98ms/frame (10fps) here, which
+# is exactly what made a `cargo run` (not `--release`) debug build of the whole app crawl to
+# ~8fps whenever the camera was enabled. Optimizing just this one crate even in dev builds fixes
+# that without giving up fast debug compiles for everything else.
+[profile.dev.package.vts-vcam]
+opt-level = 3

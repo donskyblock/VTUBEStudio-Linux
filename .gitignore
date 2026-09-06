@@ -21,3 +21,9 @@ Thumbs.db
 # Scratch/test output that shouldn't be tracked
 *.log
 /tmp/
+
+# Face tracking sidecar (scripts/setup_mediapipe.sh recreates both): the venv is large and
+# platform-specific, and the model is a stable, trivially-re-downloadable official Google asset -
+# neither belongs in git.
+/.venv-mediapipe/
+/models/

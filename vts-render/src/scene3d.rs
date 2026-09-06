@@ -6,7 +6,8 @@
 
 use anyhow::{anyhow, Result};
 use ash::vk;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
+use std::collections::HashMap;
 use std::time::Instant;
 
 const VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scene3d.vert.spv"));
@@ -40,6 +41,24 @@ struct GpuPrimitive {
     ubo_buffer: Buffer,
     descriptor_set: vk::DescriptorSet,
     node_transform: Mat4,
+    /// Global node indices (into `GpuModel::skeleton`) for each joint slot referenced by this
+    /// primitive's vertices, in the same order as `inverse_bind`. Empty for unskinned primitives
+    /// - `joint_buffer` then holds a single never-updated identity matrix.
+    skin_joints: Vec<usize>,
+    inverse_bind: Vec<Mat4>,
+    /// Bind-pose vertices exactly as uploaded - kept around so expression blending (see
+    /// `Scene3dRenderer::set_expression_weights`) always starts from the authored positions
+    /// rather than compounding onto whatever was blended in on a previous frame.
+    base_vertices: Vec<vts_vrm::Vertex>,
+    /// Per-morph-target position deltas, empty if this primitive has no morph targets (the
+    /// common case - only face meshes with expressions typically have any).
+    morph_targets: Vec<vts_vrm::MorphTarget>,
+}
+
+impl GpuPrimitive {
+    fn is_skinned(&self) -> bool {
+        !self.skin_joints.is_empty()
+    }
 }
 
 struct GpuModel {
@@ -50,6 +69,8 @@ struct GpuModel {
     height: f32,
     facing_fix: Mat4,
     name: String,
+    skeleton: vts_vrm::Skeleton,
+    expressions: HashMap<String, Vec<vts_vrm::MorphBinding>>,
 }
 
 #[repr(C)]
@@ -79,8 +100,18 @@ pub struct Scene3dRenderer {
     pipeline_layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
 
+    /// Sample count used for MSAA (multisample anti-aliasing), picked once in `new()` from what
+    /// the physical device actually supports (see `pick_msaa_samples`). `TYPE_1` means no MSAA -
+    /// `color_image`/`depth_image` are then the only render targets and the render pass has no
+    /// resolve step, exactly like before MSAA existed. Otherwise, rendering happens into
+    /// `msaa_color_image`/`depth_image` (both multisampled) and the render pass resolves the
+    /// color result down into `color_image` (always single-sample) - every other consumer
+    /// (`color_view`, `read_pixels`, the egui user-texture) keeps sampling `color_image` exactly
+    /// as before and needs no changes.
+    msaa_samples: vk::SampleCountFlags,
     extent: vk::Extent2D,
     color_image: Option<Image>,
+    msaa_color_image: Option<Image>,
     depth_image: Option<Image>,
     framebuffer: vk::Framebuffer,
     readback: Option<Buffer>,
@@ -94,6 +125,12 @@ pub struct Scene3dRenderer {
 
     model: Option<GpuModel>,
     start_time: Instant,
+    /// The current tracking-driven pose (see `set_pose`). Bones the model's skeleton doesn't map
+    /// (or that no tracking source currently drives) simply stay in bind pose.
+    pose: vts_vrm::AvatarPose,
+    /// The current tracking-driven expression weights (see `set_expression_weights`). Expression
+    /// names the loaded model doesn't define are simply ignored.
+    expression_weights: HashMap<String, f32>,
 }
 
 impl Scene3dRenderer {
@@ -130,7 +167,9 @@ impl Scene3dRenderer {
             )?
         };
 
-        let render_pass = create_render_pass(&device)?;
+        let msaa_samples = pick_msaa_samples(&instance, physical_device);
+        log::info!("scene3d: using {msaa_samples:?} MSAA samples for the avatar render target");
+        let render_pass = create_render_pass(&device, msaa_samples)?;
         let descriptor_set_layout = create_descriptor_set_layout(&device)?;
         let pipeline_layout = unsafe {
             let layouts = [descriptor_set_layout];
@@ -139,7 +178,7 @@ impl Scene3dRenderer {
                 None,
             )?
         };
-        let pipeline = create_pipeline(&device, render_pass, pipeline_layout)?;
+        let pipeline = create_pipeline(&device, render_pass, pipeline_layout, msaa_samples)?;
         let sampler = unsafe {
             device.create_sampler(
                 &vk::SamplerCreateInfo::default()
@@ -165,8 +204,10 @@ impl Scene3dRenderer {
             descriptor_set_layout,
             pipeline_layout,
             pipeline,
+            msaa_samples,
             extent: vk::Extent2D { width: 0, height: 0 },
             color_image: None,
+            msaa_color_image: None,
             depth_image: None,
             framebuffer: vk::Framebuffer::null(),
             readback: None,
@@ -174,11 +215,30 @@ impl Scene3dRenderer {
             generation: 0,
             model: None,
             start_time: Instant::now(),
+            pose: vts_vrm::AvatarPose::default(),
+            expression_weights: HashMap::new(),
         })
     }
 
     pub fn model_name(&self) -> Option<&str> {
         self.model.as_ref().map(|m| m.name.as_str())
+    }
+
+    /// The currently loaded model's skeleton (bind-pose bone directions etc.) - `None` if no
+    /// model is loaded. Used to derive pose presets from each model's own bind pose rather than a
+    /// one-size-fits-all hardcoded rotation (see `vts_vrm::presets`).
+    pub fn skeleton(&self) -> Option<&vts_vrm::Skeleton> {
+        self.model.as_ref().map(|m| &m.skeleton)
+    }
+
+    /// The currently loaded model's `facing_fix` rotation (identity if no model is loaded, or if
+    /// the model doesn't need one - VRM 1.0/plain glTF). Pass to
+    /// `Skeleton::world_delta_to_local`'s `outer_fix` when converting a tracked world-space
+    /// rotation into a bone's local pose delta - `facing_fix` is applied outside the whole bone
+    /// hierarchy (see `render`'s `avatar_rotation`), so it affects how a world-space delta should
+    /// be interpreted just as much as any bind-pose rotation inside the skeleton does.
+    pub fn facing_fix_rotation(&self) -> Quat {
+        self.model.as_ref().map(|m| Quat::from_mat4(&m.facing_fix)).unwrap_or(Quat::IDENTITY)
     }
 
     /// The color render target's current image view, valid for direct GPU sampling (its layout
@@ -198,6 +258,29 @@ impl Scene3dRenderer {
         self.generation
     }
 
+    /// Sets the current tracking-driven pose, replacing whatever was set before (pass
+    /// `AvatarPose::default()` to clear it, e.g. when tracking stops). Applied in `render()`:
+    ///
+    /// - If the loaded model has a real humanoid skeleton (a VRM with a `head` bone mapped),
+    ///   each bone in `pose` rotates independently via the vertex-shader skinning path - the head
+    ///   turns without dragging the whole body with it, arms/legs move independently, etc.
+    /// - If the model has no humanoid mapping (the procedural placeholder, or a plain glTF with
+    ///   no VRM humanoid extension), there's no skeleton to drive per-bone, so as a fallback the
+    ///   *whole model* rotates by `pose.bones[Head]` if present - the same whole-body rotation
+    ///   behavior this method used to be limited to for every model.
+    pub fn set_pose(&mut self, pose: vts_vrm::AvatarPose) {
+        self.pose = pose;
+    }
+
+    /// Sets the current tracking-driven expression weights (each 0.0-1.0), replacing whatever was
+    /// set before - pass an empty map to clear (e.g. when tracking stops). Applied in `render()`
+    /// by blending the model's morph targets on the CPU straight into each primitive's vertex
+    /// buffer before skinning runs; names the loaded model doesn't define (via
+    /// `LoadedModel::expressions`) are simply ignored, same "skip gracefully" pattern as bones.
+    pub fn set_expression_weights(&mut self, weights: HashMap<String, f32>) {
+        self.expression_weights = weights;
+    }
+
     fn mem_properties(&self) -> vk::PhysicalDeviceMemoryProperties {
         unsafe { self.instance.get_physical_device_memory_properties(self.physical_device) }
     }
@@ -210,6 +293,10 @@ impl Scene3dRenderer {
         self.destroy_targets();
 
         let mem_props = self.mem_properties();
+        // `color_image` is always single-sample - it's the final, resolved target every other
+        // consumer (color_view/read_pixels/the egui user-texture) samples, MSAA or not. When MSAA
+        // is active the render pass resolves into it automatically, so it still needs
+        // COLOR_ATTACHMENT usage (as a resolve target) alongside TRANSFER_SRC/SAMPLED.
         let color_image = create_image(
             &self.device,
             &mem_props,
@@ -220,6 +307,7 @@ impl Scene3dRenderer {
                 | vk::ImageUsageFlags::TRANSFER_SRC
                 | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
+            vk::SampleCountFlags::TYPE_1,
         )?;
         let depth_image = create_image(
             &self.device,
@@ -229,10 +317,32 @@ impl Scene3dRenderer {
             DEPTH_FORMAT,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
             vk::ImageAspectFlags::DEPTH,
+            self.msaa_samples,
         )?;
 
-        let attachments = [color_image.view, depth_image.view];
+        let msaa_color_image = if self.msaa_samples != vk::SampleCountFlags::TYPE_1 {
+            Some(create_image(
+                &self.device,
+                &mem_props,
+                width,
+                height,
+                COLOR_FORMAT,
+                vk::ImageUsageFlags::COLOR_ATTACHMENT,
+                vk::ImageAspectFlags::COLOR,
+                self.msaa_samples,
+            )?)
+        } else {
+            None
+        };
+
+        // Attachment order must match `create_render_pass`: [msaa color, depth, resolve color]
+        // when MSAA is active (depth is always multisampled together with color), or
+        // [color, depth] when it isn't.
         let framebuffer = unsafe {
+            let attachments: Vec<vk::ImageView> = match &msaa_color_image {
+                Some(msaa) => vec![msaa.view, depth_image.view, color_image.view],
+                None => vec![color_image.view, depth_image.view],
+            };
             self.device.create_framebuffer(
                 &vk::FramebufferCreateInfo::default()
                     .render_pass(self.render_pass)
@@ -270,6 +380,7 @@ impl Scene3dRenderer {
         };
 
         self.color_image = Some(color_image);
+        self.msaa_color_image = msaa_color_image;
         self.depth_image = Some(depth_image);
         self.framebuffer = framebuffer;
         self.readback = Some(readback);
@@ -285,6 +396,9 @@ impl Scene3dRenderer {
                 self.framebuffer = vk::Framebuffer::null();
             }
             if let Some(img) = self.color_image.take() {
+                destroy_image(&self.device, img);
+            }
+            if let Some(img) = self.msaa_color_image.take() {
                 destroy_image(&self.device, img);
             }
             if let Some(img) = self.depth_image.take() {
@@ -347,6 +461,8 @@ impl Scene3dRenderer {
             height: model.height(),
             facing_fix: model.facing_fix,
             name: model.name.clone(),
+            skeleton: model.skeleton.clone(),
+            expressions: model.expressions.clone(),
         });
         Ok(())
     }
@@ -377,6 +493,7 @@ impl Scene3dRenderer {
             COLOR_FORMAT,
             vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
+            vk::SampleCountFlags::TYPE_1,
         )?;
 
         self.one_shot(|device, cmd| {
@@ -477,7 +594,7 @@ impl Scene3dRenderer {
         )?;
         unsafe { std::ptr::copy_nonoverlapping(index_bytes.as_ptr(), index_buffer.mapped, index_bytes.len()) };
 
-        let joint_count = prim.joint_count.max(1);
+        let joint_count = prim.skin_joints.len().max(1);
         let identity_joints: Vec<[[f32; 4]; 4]> = vec![Mat4::IDENTITY.to_cols_array_2d(); joint_count];
         let joint_bytes = bytemuck::cast_slice(&identity_joints);
         let joint_buffer = create_buffer(
@@ -552,6 +669,10 @@ impl Scene3dRenderer {
             ubo_buffer,
             descriptor_set,
             node_transform: prim.node_transform,
+            skin_joints: prim.skin_joints.clone(),
+            inverse_bind: prim.inverse_bind.clone(),
+            base_vertices: prim.vertices.clone(),
+            morph_targets: prim.morph_targets.clone(),
         })
     }
 
@@ -607,6 +728,26 @@ impl Scene3dRenderer {
     /// alone cost ~32ms/frame here, capping the whole app around 28fps. Sampling the render
     /// target directly avoids both the readback and the re-upload.)
     pub fn render(&mut self, width: u32, height: u32) -> Result<()> {
+        self.render_inner(width, height, false)?;
+        Ok(())
+    }
+
+    /// Like `render`, but also copies the result to the CPU *within the same GPU submission* and
+    /// returns it - for a real per-frame hot path that genuinely needs the bytes (the virtual
+    /// camera writer), unlike `read_pixels` (see its doc comment), which does its own *separate*
+    /// command buffer + submit + full queue-idle wait and was only ever meant for occasional
+    /// debug/offline use. Folding the copy into the render pass's own submission avoids that
+    /// entire second round trip - exactly the kind of per-frame cost the doc comment above
+    /// warns capped this app at 28fps before, now paid a second time by anything that called
+    /// `render` then `read_pixels` every frame instead of this.
+    pub fn render_with_readback(&mut self, width: u32, height: u32) -> Result<RenderedAvatar> {
+        self.render_inner(width, height, true)?;
+        // Use the actual (max(1)-clamped) extent `render_inner` settled on, not the raw
+        // parameters - they can differ if either was 0.
+        self.copy_readback_to_cpu(self.extent.width, self.extent.height)
+    }
+
+    fn render_inner(&mut self, width: u32, height: u32, copy_to_readback: bool) -> Result<()> {
         let width = width.max(1);
         let height = height.max(1);
         self.resize(width, height)?;
@@ -620,14 +761,15 @@ impl Scene3dRenderer {
                 .begin_command_buffer(self.command_buffer, &vk::CommandBufferBeginInfo::default())?;
         }
 
-        let clear_values = [
-            vk::ClearValue {
-                color: vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 0.0] },
-            },
-            vk::ClearValue {
-                depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 },
-            },
-        ];
+        // One clear value per attachment, matching `create_render_pass`'s attachment order - the
+        // resolve attachment's entry is required but ignored (its loadOp is DONT_CARE).
+        let color_clear = vk::ClearValue { color: vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 0.0] } };
+        let depth_clear = vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } };
+        let clear_values: Vec<vk::ClearValue> = if self.msaa_color_image.is_some() {
+            vec![color_clear, depth_clear, color_clear]
+        } else {
+            vec![color_clear, depth_clear]
+        };
         unsafe {
             self.device.cmd_begin_render_pass(
                 self.command_buffer,
@@ -641,13 +783,26 @@ impl Scene3dRenderer {
         }
 
         if let Some(model) = &self.model {
-            let elapsed = self.start_time.elapsed().as_secs_f32();
-            let spin = elapsed * 0.35;
             let center = model.center;
+
+            // Real per-bone posing when the model has a humanoid skeleton with a head bone;
+            // otherwise fall back to rotating the whole avatar by the head pose (or idle-spin
+            // when nothing is tracking) - see `set_pose`'s doc comment.
+            let has_head_bone = model.skeleton.humanoid_bones.contains_key(&vts_vrm::HumanoidBone::Head);
+            let whole_body_orientation = if has_head_bone {
+                Mat4::IDENTITY
+            } else if let Some(rotation) = self.pose.bones.get(&vts_vrm::HumanoidBone::Head) {
+                Mat4::from_quat(*rotation)
+            } else {
+                let elapsed = self.start_time.elapsed().as_secs_f32();
+                Mat4::from_rotation_y(elapsed * 0.35)
+            };
             let avatar_rotation = Mat4::from_translation(center)
-                * Mat4::from_rotation_y(spin)
+                * whole_body_orientation
                 * Mat4::from_translation(-center)
                 * model.facing_fix;
+
+            let joint_globals = model.skeleton.compute_global_transforms(&self.pose);
 
             let distance = model.height * 1.35 + 0.35;
             let eye = Vec3::new(0.0, center.y, distance);
@@ -685,8 +840,16 @@ impl Scene3dRenderer {
                 );
             }
 
-            for prim in &model.primitives {
-                let model_matrix = avatar_rotation * prim.node_transform;
+            for (prim_index, prim) in model.primitives.iter().enumerate() {
+                // Per glTF convention, a skinned primitive's vertex positions come entirely from
+                // its joint matrices (already root-relative) - applying the mesh node's own
+                // baked bind-pose transform on top as well would double it up. Unskinned
+                // primitives (the placeholder, non-humanoid glTF meshes) still need it.
+                let model_matrix = if prim.is_skinned() {
+                    avatar_rotation
+                } else {
+                    avatar_rotation * prim.node_transform
+                };
                 let ubo = SceneUbo {
                     view_proj: view_proj.to_cols_array_2d(),
                     model: model_matrix.to_cols_array_2d(),
@@ -697,6 +860,51 @@ impl Scene3dRenderer {
                         prim.ubo_buffer.mapped,
                         std::mem::size_of::<SceneUbo>(),
                     );
+
+                    if prim.is_skinned() {
+                        let joints: Vec<[[f32; 4]; 4]> = prim
+                            .skin_joints
+                            .iter()
+                            .zip(&prim.inverse_bind)
+                            .map(|(&node_idx, inverse_bind)| {
+                                (joint_globals[node_idx] * *inverse_bind).to_cols_array_2d()
+                            })
+                            .collect();
+                        let bytes: &[u8] = bytemuck::cast_slice(&joints);
+                        std::ptr::copy_nonoverlapping(
+                            bytes.as_ptr(),
+                            prim.joint_buffer.mapped,
+                            bytes.len(),
+                        );
+                    }
+
+                    // Expression (morph target) blending: recomputed from the untouched
+                    // bind-pose vertices every frame a primitive has any morph targets (cheap -
+                    // a handful of low-poly face primitives, a few active expressions at once),
+                    // so weights dropping back to zero naturally settles back to bind pose too.
+                    if !prim.morph_targets.is_empty() {
+                        let mut blended = prim.base_vertices.clone();
+                        for (name, &weight) in &self.expression_weights {
+                            if weight <= 0.0 {
+                                continue;
+                            }
+                            let Some(binds) = model.expressions.get(name) else { continue };
+                            for bind in binds {
+                                if bind.primitive_index != prim_index || bind.weight == 0.0 {
+                                    continue;
+                                }
+                                let scale = weight * bind.weight;
+                                let deltas = &prim.morph_targets[bind.morph_target_index].position_deltas;
+                                for (v, d) in blended.iter_mut().zip(deltas) {
+                                    v.position[0] += d[0] * scale;
+                                    v.position[1] += d[1] * scale;
+                                    v.position[2] += d[2] * scale;
+                                }
+                            }
+                        }
+                        let bytes: &[u8] = bytemuck::cast_slice(&blended);
+                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), prim.vertex_buffer.mapped, bytes.len());
+                    }
 
                     self.device.cmd_bind_vertex_buffers(
                         self.command_buffer,
@@ -726,6 +934,57 @@ impl Scene3dRenderer {
 
         unsafe {
             self.device.cmd_end_render_pass(self.command_buffer);
+
+            // Folded into this same command buffer (rather than `read_pixels`'s separate
+            // one_shot round trip) so a per-frame caller (the virtual camera writer) pays for
+            // exactly one submission + one fence wait per frame, not two - see
+            // `render_with_readback`'s doc comment.
+            if copy_to_readback {
+                let color_image = self.color_image.as_ref().unwrap().image;
+                transition_image(
+                    &self.device,
+                    self.command_buffer,
+                    color_image,
+                    vk::ImageAspectFlags::COLOR,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    vk::AccessFlags::SHADER_READ,
+                    vk::AccessFlags::TRANSFER_READ,
+                    vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    vk::PipelineStageFlags::TRANSFER,
+                );
+                let region = vk::BufferImageCopy::default()
+                    .buffer_offset(0)
+                    .buffer_row_length(0)
+                    .buffer_image_height(0)
+                    .image_subresource(vk::ImageSubresourceLayers {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        mip_level: 0,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    })
+                    .image_extent(vk::Extent3D { width, height, depth: 1 });
+                self.device.cmd_copy_image_to_buffer(
+                    self.command_buffer,
+                    color_image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    self.readback.as_ref().unwrap().buffer,
+                    &[region],
+                );
+                transition_image(
+                    &self.device,
+                    self.command_buffer,
+                    color_image,
+                    vk::ImageAspectFlags::COLOR,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::AccessFlags::TRANSFER_READ,
+                    vk::AccessFlags::SHADER_READ,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::FRAGMENT_SHADER,
+                );
+            }
+
             self.device.end_command_buffer(self.command_buffer)?;
             let cmds = [self.command_buffer];
             let submit = vk::SubmitInfo::default().command_buffers(&cmds);
@@ -733,17 +992,33 @@ impl Scene3dRenderer {
             // Waiting here (rather than pipelining across frames) is what makes it safe for the
             // caller to sample color_view() immediately afterward from a different command
             // buffer/submission with no additional barrier: the write is fully complete and
-            // visible before this call returns.
+            // visible before this call returns. It's also what makes it safe to read
+            // `self.readback`'s mapped pointer right after this, when `copy_to_readback` was set.
             self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
         }
 
         Ok(())
     }
 
-    /// Debug/offline helper (used by the `scene3d_check` example, not the live app): reads the
-    /// most recently rendered frame back to the CPU as straight RGBA. Does its own extra
-    /// layout-transition round trip, so it's noticeably more expensive than `render()` alone -
-    /// see that method's doc comment for why the live path avoids this entirely.
+    /// Copies whatever's currently in the (already-populated) readback buffer to a fresh `Vec` -
+    /// just the CPU-side memcpy, no GPU work. Shared by `render_with_readback` (which populates
+    /// the buffer as part of its own submission) and `read_pixels` (which populates it via its
+    /// own separate one_shot submission).
+    fn copy_readback_to_cpu(&self, width: u32, height: u32) -> Result<RenderedAvatar> {
+        let byte_len = (width as usize) * (height as usize) * 4;
+        let mut rgba = vec![0u8; byte_len];
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.readback.as_ref().unwrap().mapped, rgba.as_mut_ptr(), byte_len);
+        }
+        Ok(RenderedAvatar { width: width as usize, height: height as usize, rgba })
+    }
+
+    /// Debug/offline helper (used by the headless examples, not the live app): reads the most
+    /// recently rendered frame back to the CPU as straight RGBA. Does its own extra command
+    /// buffer + submit + full queue-idle wait on top of whatever `render()` already did, so it's
+    /// fine for occasional use but noticeably more expensive than needed in a real per-frame hot
+    /// path - use `render_with_readback` there instead (that's what fixed the virtual camera
+    /// writer capping the whole app at ~8fps: it was calling `render()` then this every frame).
     pub fn read_pixels(&mut self) -> Result<RenderedAvatar> {
         let width = self.extent.width;
         let height = self.extent.height;
@@ -800,13 +1075,7 @@ impl Scene3dRenderer {
             );
         })?;
 
-        let byte_len = (width as usize) * (height as usize) * 4;
-        let mut rgba = vec![0u8; byte_len];
-        unsafe {
-            std::ptr::copy_nonoverlapping(self.readback.as_ref().unwrap().mapped, rgba.as_mut_ptr(), byte_len);
-        }
-
-        Ok(RenderedAvatar { width: width as usize, height: height as usize, rgba })
+        self.copy_readback_to_cpu(width, height)
     }
 }
 
@@ -829,42 +1098,24 @@ impl Drop for Scene3dRenderer {
     }
 }
 
-fn create_render_pass(device: &ash::Device) -> Result<vk::RenderPass> {
-    let color = vk::AttachmentDescription::default()
-        .format(COLOR_FORMAT)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::STORE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        // The live path (vts-app) samples this image directly with no CPU round-trip at all -
-        // see Scene3dRenderer::color_view. `read_pixels` (used only by the headless example/
-        // debug tool) does its own extra transition to TRANSFER_SRC_OPTIMAL and back.
-        .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-    let depth = vk::AttachmentDescription::default()
-        .format(DEPTH_FORMAT)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+/// Picks the highest MSAA sample count both color and depth attachments support, capped at 4x
+/// (the standard sweet spot - 8x costs meaningfully more GPU memory/bandwidth on this single
+/// small offscreen avatar target for a difference few people could pick out). Falls back to
+/// `TYPE_1` (no MSAA) only if the device reports no multisample support at all for these formats,
+/// which is vanishingly rare on any real Vulkan-capable GPU.
+fn pick_msaa_samples(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> vk::SampleCountFlags {
+    let props = unsafe { instance.get_physical_device_properties(physical_device) };
+    let supported = props.limits.framebuffer_color_sample_counts & props.limits.framebuffer_depth_sample_counts;
+    for candidate in [vk::SampleCountFlags::TYPE_4, vk::SampleCountFlags::TYPE_2] {
+        if supported.contains(candidate) {
+            return candidate;
+        }
+    }
+    vk::SampleCountFlags::TYPE_1
+}
 
-    let color_ref = vk::AttachmentReference::default()
-        .attachment(0)
-        .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
-    let depth_ref = vk::AttachmentReference::default()
-        .attachment(1)
-        .layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-    let color_refs = [color_ref];
-    let subpass = vk::SubpassDescription::default()
-        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-        .color_attachments(&color_refs)
-        .depth_stencil_attachment(&depth_ref);
-
-    let dependencies = [
+fn subpass_dependencies() -> [vk::SubpassDependency; 2] {
+    [
         vk::SubpassDependency::default()
             .src_subpass(vk::SUBPASS_EXTERNAL)
             .dst_subpass(0)
@@ -884,9 +1135,105 @@ fn create_render_pass(device: &ash::Device) -> Result<vk::RenderPass> {
             .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
             .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
             .dst_access_mask(vk::AccessFlags::SHADER_READ),
-    ];
+    ]
+}
 
-    let attachments = [color, depth];
+fn create_render_pass(device: &ash::Device, samples: vk::SampleCountFlags) -> Result<vk::RenderPass> {
+    // The live path (vts-app) samples the final (always single-sample) color image directly with
+    // no CPU round-trip at all - see Scene3dRenderer::color_view. `read_pixels` (used only by the
+    // headless example/debug tool) does its own extra transition to TRANSFER_SRC_OPTIMAL and back.
+    const RESOLVED_LAYOUT: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+
+    if samples == vk::SampleCountFlags::TYPE_1 {
+        // No MSAA support on this device: exactly the original single-sample, no-resolve pass.
+        let color = vk::AttachmentDescription::default()
+            .format(COLOR_FORMAT)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)
+            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(RESOLVED_LAYOUT);
+        let depth = vk::AttachmentDescription::default()
+            .format(DEPTH_FORMAT)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+
+        let color_ref = vk::AttachmentReference::default().attachment(0).layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+        let depth_ref =
+            vk::AttachmentReference::default().attachment(1).layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        let color_refs = [color_ref];
+        let subpass = vk::SubpassDescription::default()
+            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+            .color_attachments(&color_refs)
+            .depth_stencil_attachment(&depth_ref);
+
+        let dependencies = subpass_dependencies();
+        let attachments = [color, depth];
+        let subpasses = [subpass];
+        return Ok(unsafe {
+            device.create_render_pass(
+                &vk::RenderPassCreateInfo::default()
+                    .attachments(&attachments)
+                    .subpasses(&subpasses)
+                    .dependencies(&dependencies),
+                None,
+            )?
+        });
+    }
+
+    // MSAA path: render into multisampled color (0) + depth (1), then let the render pass resolve
+    // attachment 0 down into the single-sample attachment 2 - every other consumer of the final
+    // image (color_view/read_pixels/the egui user-texture) is unaffected, they only ever see
+    // attachment 2.
+    let msaa_color = vk::AttachmentDescription::default()
+        .format(COLOR_FORMAT)
+        .samples(samples)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+    let msaa_depth = vk::AttachmentDescription::default()
+        .format(DEPTH_FORMAT)
+        .samples(samples)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    let resolve_color = vk::AttachmentDescription::default()
+        .format(COLOR_FORMAT)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(RESOLVED_LAYOUT);
+
+    let color_ref = vk::AttachmentReference::default().attachment(0).layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+    let depth_ref =
+        vk::AttachmentReference::default().attachment(1).layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    let resolve_ref = vk::AttachmentReference::default().attachment(2).layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+    let color_refs = [color_ref];
+    let resolve_refs = [resolve_ref];
+    let subpass = vk::SubpassDescription::default()
+        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+        .color_attachments(&color_refs)
+        .depth_stencil_attachment(&depth_ref)
+        .resolve_attachments(&resolve_refs);
+
+    let dependencies = subpass_dependencies();
+    let attachments = [msaa_color, msaa_depth, resolve_color];
     let subpasses = [subpass];
     Ok(unsafe {
         device.create_render_pass(
@@ -939,6 +1286,7 @@ fn create_pipeline(
     device: &ash::Device,
     render_pass: vk::RenderPass,
     layout: vk::PipelineLayout,
+    samples: vk::SampleCountFlags,
 ) -> Result<vk::Pipeline> {
     let vert_module = create_shader_module(device, VERT_SPV)?;
     let frag_module = create_shader_module(device, FRAG_SPV)?;
@@ -984,8 +1332,7 @@ fn create_pipeline(
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .line_width(1.0);
 
-    let multisample = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let multisample = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples);
 
     let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(true)
@@ -1092,6 +1439,7 @@ unsafe fn destroy_buffer(device: &ash::Device, buffer: Buffer) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_image(
     device: &ash::Device,
     mem_props: &vk::PhysicalDeviceMemoryProperties,
@@ -1100,6 +1448,7 @@ fn create_image(
     format: vk::Format,
     usage: vk::ImageUsageFlags,
     aspect: vk::ImageAspectFlags,
+    samples: vk::SampleCountFlags,
 ) -> Result<Image> {
     let image = unsafe {
         device.create_image(
@@ -1109,7 +1458,7 @@ fn create_image(
                 .extent(vk::Extent3D { width, height, depth: 1 })
                 .mip_levels(1)
                 .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
+                .samples(samples)
                 .tiling(vk::ImageTiling::OPTIMAL)
                 .usage(usage)
                 .sharing_mode(vk::SharingMode::EXCLUSIVE)

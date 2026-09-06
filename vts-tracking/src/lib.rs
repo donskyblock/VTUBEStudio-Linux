@@ -7,6 +7,15 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+mod face;
+pub use face::{find_workspace_root, FaceTracker, FaceTrackingSample};
+
+mod pose;
+pub use pose::{PoseTracker, PoseTrackingSample};
+
+mod steamvr;
+pub use steamvr::{SteamVrStatus, SteamVrTracker, TrackedControllerRole, TrackedPose};
+
 /// A camera the user can pick from the tracking dropdown.
 #[derive(Clone, Debug)]
 pub struct Device {
@@ -42,6 +51,56 @@ pub struct CameraFrame {
     pub width: usize,
     pub height: usize,
     pub rgba: Vec<u8>,
+}
+
+/// Horizontally flips an RGBA8 frame in place, row by row.
+///
+/// The raw camera feed is not mirrored (it's the same orientation a photo of you would be, not a
+/// mirror reflection), but a face/body tracker is expected to behave like a mirror: turning your
+/// head to your own right should turn the avatar's head the way your mirror reflection would, not
+/// the way a photo of you turning would look. Flipping the image before it reaches MediaPipe gets
+/// this right for every derived rotation (yaw *and* roll) at once, rather than negating individual
+/// quaternion components after the fact - that would risk turning a valid rotation matrix into a
+/// reflection (determinant -1), which doesn't decompose to a sane quaternion.
+pub fn mirror_horizontal(width: usize, height: usize, rgba: &mut [u8]) {
+    debug_assert_eq!(rgba.len(), width * height * 4);
+    for row in rgba.chunks_exact_mut(width * 4) {
+        for i in 0..width / 2 {
+            let (left, right) = row.split_at_mut(4 * (width - 1 - i));
+            let l = &mut left[4 * i..4 * i + 4];
+            let r = &mut right[..4];
+            l.swap_with_slice(r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::mirror_horizontal;
+
+    #[test]
+    fn flips_a_2x1_frame() {
+        let mut rgba = vec![
+            10, 10, 10, 255, // left pixel
+            20, 20, 20, 255, // right pixel
+        ];
+        mirror_horizontal(2, 1, &mut rgba);
+        assert_eq!(rgba, vec![20, 20, 20, 255, 10, 10, 10, 255]);
+    }
+
+    #[test]
+    fn odd_width_leaves_center_pixel_untouched() {
+        let mut rgba = vec![
+            1, 0, 0, 255, // left
+            2, 0, 0, 255, // center
+            3, 0, 0, 255, // right
+        ];
+        mirror_horizontal(3, 1, &mut rgba);
+        assert_eq!(
+            rgba,
+            vec![3, 0, 0, 255, 2, 0, 0, 255, 1, 0, 0, 255]
+        );
+    }
 }
 
 /// Owns a background capture thread for one camera device. Dropping it stops the stream and
@@ -111,7 +170,7 @@ fn capture_loop(
         .open_stream()
         .map_err(|e| anyhow!("starting camera stream: {e}"))?;
 
-    while !stop.load(Ordering::SeqCst) {
+    while !stop.load(Ordering::SeqCst) { // Check's if the camera is currently not being told to stop
         let buffer = match camera.frame() {
             Ok(buffer) => buffer,
             Err(e) => {
