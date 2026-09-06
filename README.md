@@ -109,7 +109,9 @@ VTS_TRACKING=phone cargo run -p vts-app        # boot straight into the phone so
 
 ## Licensing
 
-The code is this project's own. `assets/default_avatar.vrm`, if present, is Pixiv's
-`AvatarSample_A` under its own terms — see `assets/default_avatar.LICENSE.md` (usable in a
-free/OSS app, not for paid redistribution). MediaPipe models are downloaded from Google by
-`setup_mediapipe.sh` under their own terms.
+**[GNU AGPL-3.0-or-later](LICENSE).** If you run a modified version where users interact with it
+over a network, you have to offer them the source. For normal desktop use, build and hack away.
+
+Third-party bits keep their own terms: `assets/default_avatar.vrm`, if present, is Pixiv's
+`AvatarSample_A` (see `assets/default_avatar.LICENSE.md` — fine for a free/OSS app, not for paid
+redistribution), and the MediaPipe models `setup_mediapipe.sh` downloads are Google's.
