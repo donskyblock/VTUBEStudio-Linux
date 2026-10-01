@@ -115,6 +115,11 @@ pub enum HumanoidBone {
     RightFoot,
     LeftEye,
     RightEye,
+    /// VRM's `leftEar`/`rightEar` humanoid bones. Most avatars don't model them, but where they
+    /// exist they're the natural place to drive "ears twitch with the head" - a small secondary
+    /// motion that sells the body as alive far more than any static pose.
+    LeftEar,
+    RightEar,
 }
 
 impl HumanoidBone {
@@ -142,6 +147,8 @@ impl HumanoidBone {
             "rightFoot" => Self::RightFoot,
             "leftEye" => Self::LeftEye,
             "rightEye" => Self::RightEye,
+            "leftEar" => Self::LeftEar,
+            "rightEar" => Self::RightEar,
             _ => return None,
         })
     }

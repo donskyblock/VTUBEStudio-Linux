@@ -19,7 +19,7 @@ POSE_MODEL_URL="https://storage.googleapis.com/mediapipe-models/pose_landmarker/
 
 if [ ! -d "$VENV_DIR" ]; then
   echo "Creating venv at $VENV_DIR..."
-  python3 -m venv "$VENV_DIR"
+  python3.12 -m venv "$VENV_DIR"
 fi
 
 echo "Installing mediapipe (official prebuilt wheel, no compilation)..."

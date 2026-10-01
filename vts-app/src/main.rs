@@ -1185,7 +1185,7 @@ fn apply_body_dynamics(
         add(B::Spine, scale_rotation(head, follow * 0.30));
     }
 
-    let idle = dynamics.idle_motion.clamp(0.0, 1.0) * if body_tracked { 0.25 } else { 1.0 };
+let idle = dynamics.idle_motion.clamp(0.0, 1.0) * if body_tracked { 0.25 } else { 1.0 };
     if idle > 1e-4 {
         let breath = (t * std::f32::consts::TAU * 0.22).sin() * 0.030 * idle;
         let sway_z = (t * 0.63).sin() * 0.022 * idle;
@@ -1193,6 +1193,33 @@ fn apply_body_dynamics(
         add(B::Chest, Quat::from_rotation_x(breath));
         add(B::Spine, Quat::from_rotation_z(sway_z) * Quat::from_rotation_y(sway_y));
         add(B::Hips, Quat::from_rotation_y(-sway_y * 0.5));
+
+        // Arms: a slow, organic sway so they don't look pinned to the hips. The lower arms hang
+        // in bind-pose angle and follow the upper arms as descendants; only the shoulders sway.
+        // Left/right are slightly out of phase, which reads as a relaxed standing weight-shift
+        // rather than the symmetric flail a single sine would produce.
+        let arm_phase = (t * std::f32::consts::TAU * 0.37 + 0.9).sin();
+        let left_sway = arm_phase * 0.040 * idle;
+        let right_sway = (-arm_phase) * 0.040 * idle;
+        add(B::LeftUpperArm, Quat::from_rotation_z(left_sway));
+        add(B::RightUpperArm, Quat::from_rotation_z(right_sway));
+
+        // Head bob: a tiny vertical nod synced with breathing so the whole upper body reads as
+        // one living thing rather than a rigid camera mount. Only applied when a head is actually
+        // tracked, so the untracked "nothing happens" invariant stays intact for tests and fallback.
+        if head_world.is_some() {
+            let bob = (t * std::f32::consts::TAU * 0.22).sin() * 0.008 * idle;
+            add(B::Head, Quat::from_rotation_x(bob));
+        }
+
+        // Ears: a very subtle high-frequency wiggle on each side so they don't look stuck to the
+        // head. Different phases left/right keep it from reading as noise; the amplitude is kept
+        // low enough that it only registers subconsciously as "this thing is alive".
+        let ear_phase = t * std::f32::consts::TAU * 0.87;
+        let ear_pitch_l = ear_phase.sin() * 0.012 * idle;
+        let ear_pitch_r = (-ear_phase).sin() * 0.012 * idle;
+        add(B::LeftEar, Quat::from_rotation_x(ear_pitch_l));
+        add(B::RightEar, Quat::from_rotation_x(ear_pitch_r));
     }
 }
 
@@ -1844,6 +1871,14 @@ fn build_ui(ui: &mut egui::Ui, state: &mut AppState) {
             if state.body_tracking_enabled || state.pose_tracker.is_some() {
                 ui.separator();
                 ui.label(format!("Body pose tracker (rough): {}", state.pose_tracker_status));
+                if let Some(tracker) = &state.pose_tracker {
+                    // Pose-landmark EMA smoothing: lower = raw but jittery, higher = smooth but slightly
+                    // laggy. Defaults to ~0.45 which removes most frame-to-frame noise while still
+                    // catching a deliberate step in ~1-2 frames.
+                    let mut s = tracker.pose_smoothing();
+                    ui.add(egui::Slider::new(&mut s, 0.0..=0.9).text("landmark smoothing"));
+                    tracker.set_smoothing(s);
+                }
                 match &state.last_pose_sample {
                     Some(sample) if sample.landmarks.is_some() => {
                         let estimated = sample.to_avatar_pose();

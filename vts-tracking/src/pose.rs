@@ -32,6 +32,12 @@ const WORKER_SCRIPT: &str = "vts-tracking/mediapipe_worker/pose_tracker.py";
 const MODEL_PATH: &str = "models/pose_landmarker_lite.task";
 const SETUP_HINT: &str = "run `scripts/setup_mediapipe.sh` once to set it up";
 
+/// Default per-landmark temporal smoothing alpha for the pose estimate. MediaPipe's raw output
+/// jitters by a few millimetres at rest and several centimetres when the subject shifts weight;
+/// an EMA at ~0.45 knocks most of that out while still tracking a deliberate step within a
+/// couple of frames. Exposed as a slider in the UI (`set_smoothing`).
+const SMOOTHING_ALPHA: f32 = 0.45;
+
 // MediaPipe Pose Landmarker's 33-point index layout (subject-relative left/right, same
 // convention VRM's humanoid bone names use).
 const LEFT_SHOULDER: usize = 11;
@@ -48,6 +54,56 @@ const RIGHT_HIP: usize = 24;
 #[derive(Clone, Debug, Default)]
 pub struct PoseTrackingSample {
     pub landmarks: Option<Vec<[f32; 3]>>,
+}
+
+/// Per-axis temporal low-pass filter over the 33 landmark positions. MediaPipe's pose estimate
+/// jitters from frame to frame (sub-centimetre at rest, several centimetres when the subject
+/// shifts weight or the lighting changes); an exponential moving average knocks that out without
+/// introducing the lag that a uniform window would, and without needing to know the frame rate.
+///
+/// Each landmark is filtered independently, so a hand that suddenly appears (e.g. the subject
+/// waves) recovers along its own axis rather than dragging the whole skeleton with it.
+#[derive(Clone, Debug)]
+struct LandmarkSmoother {
+    /// EMA alpha: new = alpha * observed + (1 - alpha) * prev. 0 = frozen, 1 = raw.
+    alpha: f32,
+    prev: Vec<[f32; 3]>,
+    /// True once we've seen a first frame, so the first output is the raw observation rather than
+    /// a zero vector (which would briefly fling every bone to a weird rotation).
+    initialized: bool,
+}
+
+impl LandmarkSmoother {
+    fn new(alpha: f32) -> Self {
+        Self { alpha: alpha.clamp(0.0, 1.0), prev: Vec::new(), initialized: false }
+    }
+
+    /// Pass the raw observed landmarks through; returns the smoothed set.
+    fn alpha(&self) -> f32 {
+        self.alpha
+    }
+
+    fn update_all(&mut self, observed: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        if !self.initialized || observed.len() != self.prev.len() {
+            // First frame, or a landmark-count change (rare - model update): reset rather than
+            // index-mismatch, and seed with the raw observation.
+            self.prev = observed.to_vec();
+            self.initialized = true;
+            return observed.to_vec();
+        }
+        let a = self.alpha;
+        let mut out = Vec::with_capacity(observed.len());
+        for (o, p) in observed.iter().zip(self.prev.iter_mut()) {
+            let v = [
+                a * o[0] + (1.0 - a) * p[0],
+                a * o[1] + (1.0 - a) * p[1],
+                a * o[2] + (1.0 - a) * p[2],
+            ];
+            *p = v;
+            out.push(v);
+        }
+        out
+    }
 }
 
 impl PoseTrackingSample {
@@ -134,6 +190,8 @@ pub struct PoseTracker {
     latest: Arc<Mutex<Option<PoseTrackingSample>>>,
     stop: Arc<AtomicBool>,
     reader_handle: Option<JoinHandle<()>>,
+    /// Per-landmark temporal smoother applied in the reader thread before the sample is exposed.
+    smoother: Arc<Mutex<LandmarkSmoother>>,
 }
 
 impl PoseTracker {
@@ -176,9 +234,11 @@ impl PoseTracker {
         let latest_writer = latest.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_reader = stop.clone();
+        let smoother = Arc::new(Mutex::new(LandmarkSmoother::new(SMOOTHING_ALPHA)));
+        let smoother_writer = smoother.clone();
         let reader_handle = std::thread::Builder::new()
             .name("vts-pose-tracker-reader".into())
-            .spawn(move || reader_loop(reader, latest_writer, stop_reader))?;
+            .spawn(move || reader_loop(reader, latest_writer, smoother_writer, stop_reader))?;
 
         Ok(Self {
             child,
@@ -186,7 +246,21 @@ impl PoseTracker {
             latest,
             stop,
             reader_handle: Some(reader_handle),
+            smoother,
         })
+    }
+
+    /// Adjust the pose-landmark temporal smoothing. 0 = raw (jittery), 1 = frozen. Default is
+    /// [`SMOOTHING_ALPHA`]; the UI slider calls this when the user drags it.
+    pub fn set_smoothing(&self, alpha: f32) {
+        if let Ok(mut s) = self.smoother.lock() {
+            *s = LandmarkSmoother::new(alpha);
+        }
+    }
+
+    /// Read the current smoothing alpha for the UI slider.
+    pub fn pose_smoothing(&self) -> f32 {
+        self.smoother.lock().map(|s| s.alpha()).unwrap_or(SMOOTHING_ALPHA)
     }
 
     pub fn submit_frame(&self, frame: &CameraFrame) {
@@ -211,6 +285,7 @@ impl PoseTracker {
 fn reader_loop(
     mut reader: BufReader<std::process::ChildStdout>,
     latest: Arc<Mutex<Option<PoseTrackingSample>>>,
+    smoother: Arc<Mutex<LandmarkSmoother>>,
     stop: Arc<AtomicBool>,
 ) {
     let mut line = String::new();
@@ -225,7 +300,18 @@ fn reader_loop(
                 }
                 match serde_json::from_str::<WorkerLine>(trimmed) {
                     Ok(WorkerLine::Result { ok, landmarks }) => {
-                        let sample = if ok { PoseTrackingSample { landmarks } } else { PoseTrackingSample::default() };
+                        let sample = if ok {
+                            let smoothed = match landmarks {
+                                Some(lm) => {
+                                    let mut s = smoother.lock().unwrap();
+                                    Some(s.update_all(&lm))
+                                }
+                                None => None,
+                            };
+                            PoseTrackingSample { landmarks: smoothed }
+                        } else {
+                            PoseTrackingSample::default()
+                        };
                         if let Ok(mut slot) = latest.lock() {
                             *slot = Some(sample);
                         }
@@ -307,5 +393,48 @@ mod tests {
 
         let rot = pose.bones.get(&HumanoidBone::LeftUpperArm).unwrap();
         assert!(rot.angle_between(Quat::IDENTITY) > 1.0, "raising the arm should rotate it well away from bind pose");
+    }
+
+    #[test]
+    fn smoother_outputs_raw_on_first_frame_then_converges() {
+        let mut s = LandmarkSmoother::new(0.5);
+        let first = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
+        let out = s.update_all(&first);
+        // First frame is raw (no history to blend against).
+        assert_eq!(out, first);
+        // Second frame blends half toward the new observation.
+        let second = [[5.0, 6.0, 7.0], [8.0, 9.0, 10.0]];
+        let out = s.update_all(&second);
+        // alpha=0.5: 0.5*new + 0.5*old
+        assert!((out[0][0] - 3.0).abs() < 1e-3);
+        assert!((out[0][1] - 4.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn higher_alpha_tracks_closer_to_raw() {
+        let mut s02 = LandmarkSmoother::new(0.2);
+        let mut s9 = LandmarkSmoother::new(0.9);
+        let observed = [[10.0, 10.0, 10.0], [0.0, 0.0, 0.0]];
+        // Seed both with the same first frame.
+        s02.update_all(&observed);
+        s9.update_all(&observed);
+        // Now feed a big jump.
+        let jump = [[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]];
+        let out02 = s02.update_all(&jump);
+        let out9 = s9.update_all(&jump);
+        // High-alpha should be much closer to the jump value (0) than low-alpha.
+        assert!(out02[0][0] - out9[0][0] > 5.0, "high-alpha should track closer to raw jump");
+    }
+
+    #[test]
+    fn reset_on_different_landmark_count() {
+        let mut s = LandmarkSmoother::new(0.5);
+        let n33 = vec![[1.0, 1.0, 1.0]; 33];
+        let n34 = vec![[1.0, 1.0, 1.0]; 34];
+        s.update_all(&n33);
+        let out = s.update_all(&n34);
+        // After count change, first output is raw (no blending against stale length).
+        assert_eq!(out.len(), 34);
+        assert_eq!(out[0], [1.0, 1.0, 1.0]);
     }
 }
