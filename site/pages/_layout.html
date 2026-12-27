@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{canonical}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VTube Studio for Linux">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{canonical}}">
+<meta property="og:image" content="{{origin}}/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0f0b18" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#efe9f7" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/unbounded.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{css}}">
+<script src="{{js}}" defer></script>
+</head>
+<body class="{{kind}}">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="brand" href="/"><svg viewBox="0 0 128 128" aria-hidden="true"><defs><linearGradient id="g" y1=".3" x2="1" y2=".7"><stop stop-color="#ff5c8a"/><stop offset="1" stop-color="#9a6bff"/></linearGradient></defs><circle cx="60" cy="70" r="44" fill="none" stroke="url(#g)" stroke-width="20"/><circle cx="104" cy="24" r="16" class="dot"/></svg><span>VTube Studio <em>for Linux</em></span></a>
+<nav aria-label="Main"><a href="/docs/">Docs</a><a href="/about">About</a><a href="{{repo}}">GitHub</a><a href="https://ko-fi.com/donskyblock">Ko-fi</a></nav>
+</header>
+{{body}}
+<footer class="foot">
+<p>An independent project. Not affiliated with VTube Studio or Denchisoft.</p>
+<p>Free software under the <a href="{{repo}}/blob/main/LICENSE">AGPL-3.0</a>. The avatar is <a href="{{repo}}/blob/main/assets/default_avatar.LICENSE.md">AvatarSample_A by pixiv</a>. More from <a href="https://donsb.xyz">donsb.xyz</a>.</p>
+</footer>
+</body>
+</html>

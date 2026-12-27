@@ -1,0 +1,13 @@
+{
+  "name": "vtube-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "marked": "^17.0.0"
+  }
+}

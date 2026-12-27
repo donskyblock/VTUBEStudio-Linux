@@ -170,6 +170,11 @@ pub fn drive_avatar(state: &mut AppState, scene: &mut Scene3dRenderer, elapsed: 
             scene.skeleton(),
             scene.facing_fix_rotation(),
         );
+        // A model with separate eyelids winks with those. Adding the combined blink on top would
+        // shut both eyes on every wink and overshoot on every blink.
+        if scene.has_expression("blinkLeft") && scene.has_expression("blinkRight") {
+            weights.remove("blink");
+        }
     }
     state.signals = blendshapes;
     scene.set_expression_weights(weights);
@@ -284,9 +289,8 @@ fn blendshapes_to_expression_weights(
 ) {
     let b = |name: &str| blendshapes.get(name).copied().unwrap_or(0.0);
 
-    // Blink: send both the combined preset and the separate left/right ones - whichever the
-    // loaded model actually defines picks up a nonzero weight, the other is simply never looked
-    // up (see `Skeleton`/`Scene3dRenderer`'s "skip gracefully" pattern used throughout).
+    // Blink: the combined preset and the separate left/right ones. Models without separate
+    // eyelids only have the first; `drive_avatar` drops it for models that have both.
     let blink_left = b("eyeBlinkLeft");
     let blink_right = b("eyeBlinkRight");
     expression_weights.insert("blinkLeft".to_string(), blink_left);

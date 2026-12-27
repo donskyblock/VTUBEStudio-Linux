@@ -18,8 +18,8 @@ disagree, the code wins — file an issue.
 - **iOS / USB** (optional): the desktop runs `iproxy 21500 21500` (from `libimobiledevice`); the
   phone connects to `127.0.0.1:21500`.
 - **Wi-Fi** (either platform): the phone connects to the desktop's LAN address on the same port.
-  The desktop advertises the DNS-SD service type `_vtstrack._tcp.local.` so the app can offer a
-  discovered-desktops list instead of asking for an IP.
+  The desktop shows its addresses in the Tracking panel. Automatic discovery isn't built yet; the
+  DNS-SD service type `_vtstrack._tcp.local.` is reserved for it.
 - `TCP_NODELAY` is set on both ends — frames are small and latency-sensitive.
 
 ## Framing

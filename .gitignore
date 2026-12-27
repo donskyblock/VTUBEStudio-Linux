@@ -27,3 +27,21 @@ Thumbs.db
 # neither belongs in git.
 /.venv-mediapipe/
 /models/
+
+# Video intermediates (frames, stems); the finished files next to it are tracked
+/brag-output/work/takes/
+/brag-output/work/out/
+/brag-output/work/enc/
+/brag-output/work/node_modules/
+*.wav
+
+# Site build
+/site/dist/
+/site/node_modules/
+/site/.wrangler/
+
+# The full-size launch video; site/static/media/launch.mp4 is the web version
+/brag-output/brag.mp4
+/brag-output/work/ui.json
+/brag-output/work/outro.json
+/brag-output/work/fonts/

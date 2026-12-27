@@ -232,6 +232,7 @@ pub fn apply(ctx: &Context, choice: ThemeChoice) {
         style.spacing.menu_margin = Margin::same(8);
         style.spacing.scroll = egui::style::ScrollStyle::floating();
         style.spacing.scroll.fade.strength = 0.0;
+        style.spacing.scroll.foreground_color = false;
         style.interaction.selectable_labels = false;
     });
 }

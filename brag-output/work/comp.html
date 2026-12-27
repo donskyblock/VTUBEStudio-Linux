@@ -1,0 +1,109 @@
+<!doctype html><meta charset="utf-8"><title>brag</title>
+<style>
+@font-face{font-family:Unb;src:url(../../vts-app/assets/fonts/Unbounded-SemiBold.ttf)}
+@font-face{font-family:Fig;src:url(../../vts-app/assets/fonts/Figtree.ttf);font-weight:300 900}
+@font-face{font-family:Mono;src:url(../../vts-app/assets/fonts/JetBrainsMono-Medium.ttf)}
+*{box-sizing:border-box;margin:0}
+body{width:1920px;height:1080px;overflow:hidden;background:#0f0b18;color:#f5f0fb;font-family:Fig;position:relative}
+.abs{position:absolute;left:0;top:0}
+.blob{position:absolute;width:1500px;height:1500px;border-radius:50%;left:-750px;top:-750px}
+#b1{background:radial-gradient(closest-side,#ff5c8a55,#ff5c8a22 45%,#ff5c8a00)}#b2{background:radial-gradient(closest-side,#9a6bff66,#9a6bff28 45%,#9a6bff00)}
+#win{width:1200px;height:600px;transform-origin:0 0;border-radius:14px;overflow:hidden}
+#winshadow{width:1200px;height:600px;transform-origin:0 0;border-radius:14px;box-shadow:0 30px 90px #000a,0 0 0 1px #ffffff1c,0 0 70px #9a6bff40}
+#win img{width:1200px;height:600px;display:block}
+#cur{position:absolute;left:0;top:0;width:22px;height:26px;transform-origin:2px 2px;filter:drop-shadow(0 2px 4px #000b)}
+.rip{position:absolute;border:2px solid #fff;border-radius:50%;width:40px;height:40px;margin:-20px 0 0 -20px}
+#scrim{width:1920px;height:214px;background:linear-gradient(#0f0b18 0,#0f0b18 86%,#0f0b1800)}
+.cap{position:absolute;font-family:Unb;line-height:1.14;letter-spacing:-.02em;white-space:nowrap}
+.cap.top{width:1920px;text-align:center;top:58px;font-size:74px}
+.w{display:inline-block;will-change:transform}
+.g{background:linear-gradient(95deg,#ff6f98,#a87dff);-webkit-background-clip:text;color:transparent;padding-bottom:.12em;margin-bottom:-.12em}
+#call{position:absolute;background:#1c162b;border-radius:34px;box-shadow:0 40px 120px #000a,0 0 0 1.5px #ffffff1a}
+#feed{position:absolute;overflow:hidden}#feed img{position:absolute;max-width:none}
+#menu{position:absolute;background:#2a2240;border-radius:22px;padding:12px;box-shadow:0 24px 70px #000a,0 0 0 1.5px #ffffff1f;font-size:31px;font-weight:600}
+#menu div{display:flex;align-items:center;gap:18px;padding:16px 22px;border-radius:14px;color:#b9aed0}
+#menu .on{background:linear-gradient(95deg,#ff6f98,#a87dff);color:#1b0f1f;font-weight:750}
+#menu i{width:26px;font-style:normal;font-weight:900;text-align:center}
+#lab{position:absolute;font-size:27px;font-weight:600;color:#a99fc0}
+.chip{display:inline-block;padding:14px 28px;border-radius:99px;background:#2a2240;font-size:32px;font-weight:650;margin-right:16px;box-shadow:inset 0 0 0 1.5px #ffffff18}
+#av{position:absolute;width:1920px;height:1080px}
+#ring{position:absolute;width:128px;height:128px}
+.sub{position:absolute;font-size:42px;font-weight:550;color:#cfc5e0;white-space:nowrap}
+#cmd{position:absolute;font-family:Mono;font-size:31px;padding:24px 32px;border-radius:22px;background:#1a1428;box-shadow:inset 0 0 0 1.5px #ffffff20,0 20px 60px #0007;white-space:pre}
+#cmd b{color:#46e0cf;font-weight:400}
+#url{position:absolute;font-family:Unb;font-size:50px;white-space:nowrap}
+#fine{position:absolute;font-size:23px;color:#968bab;white-space:nowrap}
+</style>
+<div class="blob" id="b1"></div><div class="blob" id="b2"></div>
+<div id="app"><div class="abs" id="winshadow"></div><div class="abs" id="win"><img id="ui"><div id="rips"></div>
+<svg id="cur" viewBox="0 0 22 26"><path d="M2 2v18.5l4.9-4.5 3.2 7.4 3.7-1.6-3.2-7.2 6.7-.3z" fill="#fff" stroke="#1b1426" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+<div class="abs" id="scrim"></div></div>
+<div id="s1"><div class="cap" id="h1" style="left:1040px;top:290px;font-size:150px">Hi.</div><div class="cap" id="h2" style="left:1040px;top:478px;font-size:96px">I'm your<br><span class="g">webcam</span> now.</div></div>
+<div class="cap top" id="c1">VTubing, native on <span class="g">Linux.</span></div>
+<div class="cap top" id="c2">It copies <span class="g">your face.</span></div>
+<div class="cap top" id="c3">Change the scene <span class="g">mid-stream.</span></div>
+<div class="cap top" id="c4">Go <span class="g">live.</span></div>
+<div id="s5"><div id="call"></div><div id="feed"><img id="fi"></div><div id="lab">Camera</div>
+<div id="menu"><div><i></i>HD Webcam</div><div class="on"><i>✓</i>VTube Studio Linux</div></div>
+<div class="cap" id="c5" style="left:110px;top:300px;font-size:82px">Other apps<br>just see<br>a <span class="g">webcam.</span></div>
+<div id="chips" style="position:absolute;left:110px;top:650px"><span class="chip">OBS</span><span class="chip">Discord</span><span class="chip">Your browser</span></div></div>
+<div id="s6"><img id="av"><svg id="ring" viewBox="0 0 128 128" style="left:104px;top:128px"><defs><linearGradient id="lg" x1="0" x2="1" y1=".3" y2=".7"><stop stop-color="#ff5c8a"/><stop offset="1" stop-color="#9a6bff"/></linearGradient></defs><circle cx="62" cy="68" r="42" fill="none" stroke="url(#lg)" stroke-width="16"/><circle cx="101" cy="27" r="13" fill="#46e0cf"/></svg>
+<div class="cap" id="n1" style="left:110px;top:282px;font-size:92px">VTube Studio<br>for <span class="g">Linux</span></div>
+<div class="sub" id="n2" style="left:112px;top:528px">Free and open source. No Wine, no Windows.</div>
+<div id="cmd" style="left:110px;top:626px"></div>
+<div id="url" style="left:112px;top:778px">vtube.donsb.xyz</div>
+<div id="fine" style="left:112px;top:966px">Independent project, not affiliated with VTube Studio or Denchisoft.</div></div>
+<script>
+const $=i=>document.getElementById(i),cl=x=>Math.max(0,Math.min(1,x)),io=x=>{x=cl(x);return x*x*x*(x*(6*x-15)+10)},out=x=>1-Math.pow(1-cl(x),4),mix=(a,b,k)=>a+(b-a)*k;
+const back=x=>{x=cl(x);const c=1.35;return 1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2)};
+const STAGE=[480,93.3,696,391.5],CMD="curl -fsSL https://vtube.donsb.xyz/get | bash";
+// camera: t, window point at anchor x, its y, anchor screen x,y, scale
+const CAM=[[0,828,289,960,540,2.92],[2,828,289,960,540,2.80],[3.1,600,300,960,622,1.45],[4.75,600,300,960,622,1.47],[5.6,600,88,960,212,1.85],[8.8,606,88,960,212,1.88],[9.4,594,88,960,212,1.85],[11.8,600,88,960,212,1.87],[12.6,800,90,960,212,1.86],[14,806,90,960,212,1.88]];
+function cam(t){let i=0;while(i<CAM.length-2&&t>CAM[i+1][0])i++;const a=CAM[i],b=CAM[i+1],r=(t-a[0])/(b[0]-a[0]),soft=(b[0]-a[0])>1.25?cl(r):io(r);return a.map((v,k)=>mix(v,b[k],soft)).slice(1)}
+let CUR;
+document.querySelectorAll('.cap').forEach(c=>{const walk=n=>{[...n.childNodes].forEach(k=>{if(k.nodeType==3){const f=document.createDocumentFragment();k.textContent.split(/(\s+)/).forEach(w=>{if(!w)return;if(/^\s+$/.test(w))f.append(' ');else{const s=document.createElement('span');s.className='w'+(n.classList.contains('g')?' g':'');s.textContent=w;f.append(s)}});n.replaceChild(f,k)}else if(k.nodeName!='BR')walk(k)})};walk(c);c.querySelectorAll('.g:not(.w)').forEach(g=>g.classList.remove('g'))});
+function show(el,on){el.style.display=on?'':'none';return on}
+function words(id,t,a,b,step=.055){const c=$(id);if(!show(c,t>=a&&t<b+.25))return;c.querySelectorAll('.w').forEach((w,i)=>{const k=out((t-a-i*step)/.38),x=io((t-b)/.22);w.style.opacity=cl((t-a-i*step)/.12)*(1-x);w.style.transform=`translateY(${(1-k)*46-x*26}px) rotate(${(1-k)*3}deg)`})}
+function pop(el,t,a,dy=34,d=.45){const k=out((t-a)/d);el.style.opacity=cl((t-a)/.15);el.style.transform=`translateY(${(1-k)*dy}px)`}
+async function img(el,src){if(el.dataset.s!==src){el.dataset.s=src;el.src=src;await el.decode()}}
+window.seek=async t=>{
+ const f=Math.round(t*60),beat=(t%.5)/.5,pulse=t>=2&&t<21?Math.exp(-beat*5):0;
+ $('b1').style.transform=`translate(${420+160*Math.sin(t*.5)}px,${880+90*Math.cos(t*.6)}px) scale(${1+.05*pulse})`;
+ $('b2').style.transform=`translate(${1560+140*Math.cos(t*.45)}px,${260+110*Math.sin(t*.55)}px) scale(${1+.05*pulse})`;
+ const jobs=[],p=n=>String(n).padStart(5,'0'),c=cam(Math.min(t,14)),s=c[4],tx=c[2]-c[0]*s,ty=c[3]-c[1]*s;
+ if(show($('app'),t<14.1)){
+  jobs.push(img($('ui'),`takes/ui/${p(Math.min(f,1019))}.png`));
+  const gone=io((t-13.68)/.2);$('app').style.opacity=1-gone;
+  const tr=`translate(${tx}px,${ty}px) scale(${s})`;$('win').style.transform=tr;$('winshadow').style.transform=tr;
+  $('scrim').style.opacity=io((t-4.75)/.5);
+  let k=CUR.cur,i=0;while(i<k.length-2&&t>k[i+1][0])i++;const q=io((t-k[i][0])/(k[i+1][0]-k[i][0])),x=mix(k[i][1][0],k[i+1][1][0],q),y=mix(k[i][1][1],k[i+1][1][1],q);
+  let press=0;const r=$('rips');r.innerHTML='';for(const ct of CUR.clicks){const d=t-ct;press=Math.max(press,1-Math.abs(d+.02)/.07);if(d>=0&&d<.45){const m=k.findLast(a=>a[0]<=ct+.001)||k[0],n=k.find(a=>a[0]>=ct-.001)||m,z=io((ct-m[0])/((n[0]-m[0])||1)),e=document.createElement('div');e.className='rip';e.style.left=mix(m[1][0],n[1][0],z)+'px';e.style.top=mix(m[1][1],n[1][1],z)+'px';e.style.transform=`scale(${.3+out(d/.45)*1.1})`;e.style.opacity=.8*(1-d/.45);r.append(e)}}
+  $('cur').style.transform=`translate(${x-2}px,${y-2}px) scale(${1-.16*cl(press)})`;$('cur').style.opacity=cl((t-3.5)/.3);
+ }
+ if(show($('s1'),t<2.35)){words('h1',t,-.3,1.92);words('h2',t,.12,1.95)}
+ words('c1',t,2.55,4.62);words('c2',t,5.25,8.68);words('c3',t,9.2,11.85);words('c4',t,12.4,13.62);
+ if(show($('s5'),t>=13.66&&t<17.05)){
+  const k=io((t-13.82)/.56),z=io((t-16.78)/.24),R=[tx+STAGE[0]*s,ty+STAGE[1]*s,STAGE[2]*s,STAGE[3]*s],T=[866,196,944,531],r=R.map((v,i)=>mix(v,T[i],k));
+  $('s5').style.opacity=1-z;$('s5').style.transform=`translateY(${-30*z}px)`;
+  const fe=$('feed');fe.style.cssText=`left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px;border-radius:${mix(26,22,k)}px;position:absolute;overflow:hidden`;
+  const m=r[2]/STAGE[2],fi=$('fi');fi.style.cssText=`position:absolute;width:${1200*m}px;height:${600*m}px;left:${-STAGE[0]*m}px;top:${-STAGE[1]*m}px;max-width:none`;
+  // inset hides the app's own rounded, teal outline once it is a camera picture
+  fi.style.transformOrigin=`${828*m}px ${289*m}px`;fi.style.transform=`scale(${1+.045*k})`;
+  jobs.push(img(fi,`takes/ui/${p(Math.min(f,1019))}.png`));
+  const w=io((t-14.02)/.35),ca=$('call');ca.style.cssText=`left:${r[0]-26}px;top:${r[1]-26}px;width:${r[2]+52}px;height:${r[3]+52+190*w}px;opacity:${w}`;
+  $('lab').style.left='874px';$('lab').style.top='768px';pop($('lab'),t,14.3);
+  const me=$('menu');me.style.left='1010px';me.style.top='704px';me.style.width='520px';const b=back((t-14.45)/.4);me.style.opacity=cl((t-14.45)/.12);me.style.transformOrigin='50% 100%';me.style.transform=`scale(${mix(.8,1,b)})`;
+  const on=me.querySelector('.on'),h=io((t-15)/.18);on.style.background=h>.02?`linear-gradient(95deg,rgba(255,111,152,${h}),rgba(168,125,255,${h}))`:'none';on.style.color=h>.5?'#1b0f1f':'#f5f0fb';on.querySelector('i').style.opacity=h;
+  words('c5',t,14.0,17.2,.05);[...$('chips').children].forEach((e,i)=>{pop(e,t,15+i*.5,24,.4)});
+ }
+ if(show($('s6'),t>=16.95)){
+  jobs.push(img($('av'),`takes/outro/${p(Math.max(30,Math.min(329,f-1020+30)))}.png`));
+  const k=out((t-16.95)/.8);$('av').style.transform=`translate(${225+ (1-k)*220}px,${54+(1-k)*30}px) scale(${1.05+.010*(t-17)})`;$('av').style.transformOrigin='1240px 1080px';$('av').style.opacity=cl((t-16.95)/.16);
+  const b=back((t-17.05)/.5);$('ring').style.opacity=cl((t-17.05)/.12);$('ring').style.transform=`scale(${b*(1+.05*pulse)})`;
+  words('n1',t,17.2,30);pop($('n2'),t,17.75);pop($('cmd'),t,18.2);pop($('url'),t,19);pop($('fine'),t,19.3,0);
+  const n=Math.floor(cl((t-18.3)/1.2)*CMD.length),cu=(t<19.7||t%1<.5)?'▍':' ';$('cmd').innerHTML='<b>$ </b>'+CMD.slice(0,n)+`<b style="opacity:${cu==' '?0:.9}">▍</b>`+`<span style="opacity:0">${CMD.slice(n)}</span>`;
+ }
+ await Promise.all(jobs);
+};
+window.ready=Promise.all([document.fonts.load('10px Unb'),document.fonts.load('10px Fig'),document.fonts.load('10px Mono'),fetch('cursor.json').then(r=>r.json()).then(j=>CUR=j)]);
+</script>

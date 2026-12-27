@@ -302,6 +302,11 @@ impl Scene3dRenderer {
         self.pose = pose;
     }
 
+    /// Whether the loaded model defines this expression.
+    pub fn has_expression(&self, name: &str) -> bool {
+        self.model.as_ref().is_some_and(|m| m.expressions.contains_key(name))
+    }
+
     /// Sets the current tracking-driven expression weights (each 0.0-1.0), replacing whatever was
     /// set before - pass an empty map to clear (e.g. when tracking stops). Applied in `render()`
     /// by blending the model's morph targets on the CPU straight into each primitive's vertex

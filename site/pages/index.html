@@ -1,0 +1,89 @@
+---
+title: VTube Studio for Linux: native VTubing, no Wine
+description: A free, native Linux app that turns your webcam into a 3D avatar. OBS, Discord and your browser see an ordinary camera.
+---
+<main id="main">
+<section class="hero">
+<div class="pitch">
+<h1>VTubing, native on <span>Linux.</span></h1>
+<p>Your webcam moves a 3D avatar. OBS, Discord and your browser see an ordinary camera. No Wine, no Windows, and your face never leaves your computer.</p>
+<div class="install"><code><b>$</b> curl -fsSL https://vtube.donsb.xyz/get | bash</code><button class="copy" data-copy="curl -fsSL https://vtube.donsb.xyz/get | bash">Copy</button></div>
+<p class="note">Builds from source, no sudo. <a href="/install.sh">Read the script</a> or <a href="/docs/#build-it-yourself">build it yourself</a>.</p>
+</div>
+<div class="stagebox">
+<div class="stage" id="stage" data-scene="midnight">
+<canvas id="avatar" width="720" height="810" role="img" aria-label="An anime-style avatar with short brown hair, turning to look at your cursor"></canvas>
+<noscript><img src="/media/look/2-6.webp" alt="An anime-style avatar with short brown hair"></noscript>
+</div>
+<div class="dock">
+<p id="hint">Move your cursor. In the app, it's your head.</p>
+<fieldset><legend>Background</legend>
+<label class="s-midnight"><input type="radio" name="scene" value="midnight" checked><span>Midnight</span></label>
+<label class="s-dusk"><input type="radio" name="scene" value="dusk"><span>Dusk</span></label>
+<label class="s-ocean"><input type="radio" name="scene" value="ocean"><span>Ocean</span></label>
+<label class="s-peach"><input type="radio" name="scene" value="peach"><span>Peach</span></label>
+<label class="s-green"><input type="radio" name="scene" value="green"><span>Green screen</span></label>
+</fieldset>
+</div>
+</div>
+</section>
+
+<section class="film" aria-labelledby="film-h">
+<h2 id="film-h">See it in 22 seconds</h2>
+<video controls playsinline preload="none" poster="/media/launch.jpg" width="1920" height="1080" src="/media/launch.mp4"></video>
+<p class="note">The app in this video is the real one. Its face signals are scripted instead of coming from someone's camera.</p>
+</section>
+
+<section class="row track">
+<div class="words">
+<h2>It copies your face</h2>
+<p>Head, eyelids, brows and mouth, read from a normal webcam 52 signals at a time. Wink and it winks.</p>
+<p>The tracking panel draws what it sees as a cartoon, so you can check it on stream without showing your own face.</p>
+<a href="/docs/tracking">Set up tracking</a>
+</div>
+<div class="pair"><img src="/media/panel.webp" width="824" height="864" loading="lazy" alt="The tracking panel: a drawn face winking, with meters for mouth, smile and eyelids"><img src="/media/wink.webp" width="880" height="880" loading="lazy" alt="The avatar winking the same way"></div>
+</section>
+
+<section class="row scenes">
+<div class="words">
+<h2>Change the scene mid-stream</h2>
+<p>Gradients, a green screen, a looping video or a picture. Save the ones you like and switch in one click.</p>
+<p>Bring your own model: anything in <code>.vrm</code>, <code>.glb</code> or <code>.gltf</code>.</p>
+<a href="/docs/avatars">Avatars and scenes</a>
+</div>
+<div class="strip"><img src="/media/scene-midnight.webp" width="592" height="800" loading="lazy" alt="The avatar in front of a dark violet gradient"><img src="/media/scene-ocean.webp" width="592" height="800" loading="lazy" alt="The same avatar in front of teal"><img src="/media/scene-peach.webp" width="592" height="800" loading="lazy" alt="In front of peach"><img src="/media/scene-magenta.webp" width="592" height="800" loading="lazy" alt="In front of magenta"></div>
+</section>
+
+<section class="row out">
+<div class="words">
+<h2>Other apps just see a webcam</h2>
+<p>Press Go live and your avatar becomes a camera at 1280 × 720. Pick it anywhere you'd pick a webcam: OBS, Discord, a video call in your browser.</p>
+<p>What's on the stage is exactly what goes out. The controls never do.</p>
+<a href="/docs/virtual-camera">Set up the camera</a>
+</div>
+<div class="call"><img src="/media/camera.webp" width="1280" height="718" loading="lazy" alt="The avatar as a camera picture"><div class="pick" aria-hidden="true"><span>Camera</span><ul><li>HD Webcam</li><li class="on">VTube Studio Linux</li></ul></div></div>
+</section>
+
+<section class="honest" aria-labelledby="honest-h">
+<h2 id="honest-h">Before you install</h2>
+<div>
+<div><h3>You need</h3><ul>
+<li>Linux with a graphics card that has a Vulkan driver</li>
+<li>Rust 1.95 or newer, and a few development packages. The installer names them for apt, dnf and pacman.</li>
+<li>Python 3.12 for webcam tracking</li>
+<li>The v4l2loopback kernel module for the virtual camera</li>
+</ul></div>
+<div><h3>It can't do this yet</h3><ul>
+<li>Live2D models. 3D models only for now.</li>
+<li>Phone tracking apps. The desktop side is finished and the <a href="/docs/phone-protocol">format is public</a>, but the Android and iPhone apps don't exist.</li>
+<li>Windows or macOS. Neither is planned.</li>
+</ul></div>
+</div>
+</section>
+
+<section class="end">
+<h2>Free, and made by one person</h2>
+<p>Nights and weekends, no company behind it. If it saves you a Windows partition, a tip keeps it going.</p>
+<p class="links"><a class="button" href="/docs/">Get started</a><a class="button quiet" href="https://ko-fi.com/donskyblock">Tip on Ko-fi</a><a class="button quiet" href="%REPO%">Source on GitHub</a></p>
+</section>
+</main>

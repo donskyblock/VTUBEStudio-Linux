@@ -1,0 +1,3 @@
+My webcam is an anime girl now, and OBS has no idea.
+
+VTube Studio for Linux: your webcam moves a 3D avatar, and OBS, Discord or your browser just see a normal camera. Native Rust and Vulkan, no Wine, free and open source. vtube.donsb.xyz
