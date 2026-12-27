@@ -10,11 +10,16 @@ members = [
     "vts-net",
     "vts-config",
 ]
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2021"
 license = "AGPL-3.0-or-later"
-repository = "https://git.donsb.xyz/don/vtubestudio-linux"
+repository = "https://github.com/donskyblock/VTUBEStudio-Linux"
+
+# Fixes pale fringes on antialiased edges; see vendor/egui-ash-renderer/README.md.
+[patch.crates-io]
+egui-ash-renderer = { path = "vendor/egui-ash-renderer" }
 
 [profile.dev.package."*"]
 opt-level = 2

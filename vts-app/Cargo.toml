@@ -18,6 +18,7 @@ image = "0.25.10"
 log = "0.4.34"
 raw-window-handle = "0.6.2"
 rfd = "0.17.2"
+serde_json = { version = "1.0", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 vts-config = { version = "0.1.0", path = "../vts-config" }
 vts-media = { version = "0.1.0", path = "../vts-media" }
@@ -27,6 +28,11 @@ vts-tracking = { version = "0.1.0", path = "../vts-tracking" }
 vts-vcam = { version = "0.1.0", path = "../vts-vcam" }
 vts-vrm = { version = "0.1.0", path = "../vts-vrm" }
 winit = "0.30.13"
+
+[features]
+# `vts-app --capture <script.json> <out-dir>`: renders the real UI offscreen, frame by frame, for
+# screenshots and videos. See src/capture.rs.
+capture = ["dep:serde_json"]
 
 [dev-dependencies]
 toml = "1.1"

@@ -4,7 +4,7 @@ mod scene3d;
 
 pub use backdrop::{render_backdrop, BackdropStyle, GRADIENT_PRESETS, SOLID_PRESETS};
 pub use base::{FrameContext, VulkanBase};
-pub use scene3d::{RenderedAvatar, Scene3dRenderer};
+pub use scene3d::{Framing, RenderedAvatar, Scene3dRenderer};
 
 pub use ash;
 pub use egui;

@@ -1040,8 +1040,6 @@ dependencies = [
 [[package]]
 name = "egui-ash-renderer"
 version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5366921cf6111f490b2a8a2ac9fe44800afe9ae8dc95b693ebb6f9dd791e00ef"
 dependencies = [
  "ash",
  "egui",
@@ -3985,6 +3983,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "serde",
+ "serde_json",
  "toml",
  "vts-config",
  "vts-media",

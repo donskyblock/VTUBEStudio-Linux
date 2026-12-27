@@ -11,8 +11,8 @@
 # Idempotent: safe to re-run (e.g. after a kernel update rebuilds the dkms module).
 #
 # What it does:
-#   1. Installs v4l2loopback-dkms (builds the kernel module for your currently running kernel via
-#      dkms - needs matching linux-headers installed, which this script checks for).
+#   1. Installs the v4l2loopback module with pacman, apt or dnf (from RPM Fusion), built for the
+#      kernel you're running.
 #   2. Loads the module with fixed parameters so the device is predictable across reboots:
 #      video_nr=42 (so it shows up as /dev/video42, unlikely to collide with a real webcam),
 #      card_label="VTube Studio Linux" (what OBS will show in its source list),
@@ -35,11 +35,26 @@ VIDEO_NR=42
 CARD_LABEL="VTube Studio Linux"
 DEVICE_PATH="/dev/video${VIDEO_NR}"
 
-if ! pacman -Qi v4l2loopback-dkms >/dev/null 2>&1; then
+if modinfo v4l2loopback >/dev/null 2>&1; then
+  echo "v4l2loopback already installed."
+elif command -v pacman >/dev/null; then
   echo "Installing v4l2loopback-dkms..."
   pacman -S --needed --noconfirm v4l2loopback-dkms
+elif command -v apt-get >/dev/null; then
+  echo "Installing v4l2loopback-dkms..."
+  apt-get install -y v4l2loopback-dkms "linux-headers-$(uname -r)"
+elif command -v dnf >/dev/null; then
+  if ! dnf -q list --available akmod-v4l2loopback >/dev/null 2>&1; then
+    echo "Fedora ships v4l2loopback through RPM Fusion, which isn't enabled here." >&2
+    echo "Enable the free repository (https://rpmfusion.org/Configuration), then re-run this script." >&2
+    exit 1
+  fi
+  echo "Installing akmod-v4l2loopback and building it for the running kernel..."
+  dnf install -y akmod-v4l2loopback "kernel-devel-$(uname -r)"
+  akmods --force --kernels "$(uname -r)"
 else
-  echo "v4l2loopback-dkms already installed."
+  echo "Don't know this distribution. Install the v4l2loopback kernel module, then re-run this script." >&2
+  exit 1
 fi
 
 if lsmod | grep -q '^v4l2loopback'; then

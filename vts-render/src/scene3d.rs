@@ -86,6 +86,27 @@ pub struct RenderedAvatar {
     pub rgba: Vec<u8>,
 }
 
+/// Where the camera sits relative to the avatar. Offsets are fractions of the model's height from
+/// its centre, so the same framing looks alike on a chibi and on a two-metre dragon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Framing {
+    /// 1.0 fits the whole body; 2.0 is twice as close.
+    pub zoom: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Framing {
+    pub const FULL: Self = Self { zoom: 1.0, x: 0.0, y: 0.0 };
+}
+
+const FOV_Y: f32 = std::f32::consts::FRAC_PI_4;
+
+/// Distance at which the whole model fits the frame.
+fn full_body_distance(model_height: f32) -> f32 {
+    model_height * 1.35 + 0.35
+}
+
 pub struct Scene3dRenderer {
     device: ash::Device,
     instance: ash::Instance,
@@ -111,6 +132,8 @@ pub struct Scene3dRenderer {
     msaa_samples: vk::SampleCountFlags,
     extent: vk::Extent2D,
     color_image: Option<Image>,
+    /// `color_image` seen as sRGB, for samplers that work in linear light (see `color_view`).
+    color_view_srgb: vk::ImageView,
     msaa_color_image: Option<Image>,
     depth_image: Option<Image>,
     framebuffer: vk::Framebuffer,
@@ -131,6 +154,7 @@ pub struct Scene3dRenderer {
     /// The current tracking-driven expression weights (see `set_expression_weights`). Expression
     /// names the loaded model doesn't define are simply ignored.
     expression_weights: HashMap<String, f32>,
+    framing: Framing,
 }
 
 impl Scene3dRenderer {
@@ -207,6 +231,7 @@ impl Scene3dRenderer {
             msaa_samples,
             extent: vk::Extent2D { width: 0, height: 0 },
             color_image: None,
+            color_view_srgb: vk::ImageView::null(),
             msaa_color_image: None,
             depth_image: None,
             framebuffer: vk::Framebuffer::null(),
@@ -217,6 +242,7 @@ impl Scene3dRenderer {
             start_time: Instant::now(),
             pose: vts_vrm::AvatarPose::default(),
             expression_weights: HashMap::new(),
+            framing: Framing::FULL,
         })
     }
 
@@ -243,8 +269,12 @@ impl Scene3dRenderer {
 
     /// The color render target's current image view, valid for direct GPU sampling (its layout
     /// after `render()` is `SHADER_READ_ONLY_OPTIMAL`) - `None` before the first `render()` call.
+    ///
+    /// It's an sRGB view: the pixels are already gamma-encoded, and egui's renderer samples in
+    /// linear light and encodes again on output. Through a plain UNORM view the avatar came out
+    /// encoded twice, which washed out every colour in the window.
     pub fn color_view(&self) -> Option<vk::ImageView> {
-        self.color_image.as_ref().map(|i| i.view)
+        self.color_image.as_ref().map(|_| self.color_view_srgb)
     }
 
     pub fn sampler(&self) -> vk::Sampler {
@@ -281,6 +311,18 @@ impl Scene3dRenderer {
         self.expression_weights = weights;
     }
 
+    /// Moves the camera. Takes effect on the next render.
+    pub fn set_framing(&mut self, framing: Framing) {
+        self.framing = framing;
+    }
+
+    /// How many model heights the frame spans vertically at zoom 1.0. Lets a caller turn a drag in
+    /// pixels into a [`Framing`] offset that keeps the avatar under the pointer.
+    pub fn view_span(&self) -> f32 {
+        let height = self.model.as_ref().map_or(1.0, |m| m.height);
+        2.0 * (FOV_Y * 0.5).tan() * full_body_distance(height) / height
+    }
+
     fn mem_properties(&self) -> vk::PhysicalDeviceMemoryProperties {
         unsafe { self.instance.get_physical_device_memory_properties(self.physical_device) }
     }
@@ -308,6 +350,12 @@ impl Scene3dRenderer {
                 | vk::ImageUsageFlags::SAMPLED,
             vk::ImageAspectFlags::COLOR,
             vk::SampleCountFlags::TYPE_1,
+        )?;
+        self.color_view_srgb = create_view(
+            &self.device,
+            color_image.image,
+            vk::Format::R8G8B8A8_SRGB,
+            vk::ImageAspectFlags::COLOR,
         )?;
         let depth_image = create_image(
             &self.device,
@@ -395,6 +443,8 @@ impl Scene3dRenderer {
                 self.device.destroy_framebuffer(self.framebuffer, None);
                 self.framebuffer = vk::Framebuffer::null();
             }
+            self.device.destroy_image_view(self.color_view_srgb, None);
+            self.color_view_srgb = vk::ImageView::null();
             if let Some(img) = self.color_image.take() {
                 destroy_image(&self.device, img);
             }
@@ -804,11 +854,16 @@ impl Scene3dRenderer {
 
             let joint_globals = model.skeleton.compute_global_transforms(&self.pose);
 
-            let distance = model.height * 1.35 + 0.35;
-            let eye = Vec3::new(0.0, center.y, distance);
-            let view = Mat4::look_at_rh(eye, Vec3::new(0.0, center.y, 0.0), Vec3::Y);
+            let full_distance = full_body_distance(model.height);
+            let distance = full_distance / self.framing.zoom.max(0.05);
+            let target = Vec3::new(
+                self.framing.x * model.height,
+                center.y + self.framing.y * model.height,
+                0.0,
+            );
+            let view = Mat4::look_at_rh(target + Vec3::Z * distance, target, Vec3::Y);
             let aspect = width as f32 / height as f32;
-            let proj = Mat4::perspective_rh(45f32.to_radians(), aspect, 0.05, distance * 6.0 + 5.0);
+            let proj = Mat4::perspective_rh(FOV_Y, aspect, 0.05, full_distance * 6.0 + 5.0);
             // Vulkan's clip-space Y is flipped relative to what glam's RH perspective assumes.
             let clip_fix = Mat4::from_cols_array(&[
                 1.0, 0.0, 0.0, 0.0,
@@ -1453,6 +1508,12 @@ fn create_image(
     let image = unsafe {
         device.create_image(
             &vk::ImageCreateInfo::default()
+                // The color target is also viewed as sRGB; the flag costs nothing elsewhere.
+                .flags(if format == COLOR_FORMAT {
+                    vk::ImageCreateFlags::MUTABLE_FORMAT
+                } else {
+                    vk::ImageCreateFlags::empty()
+                })
                 .image_type(vk::ImageType::TYPE_2D)
                 .format(format)
                 .extent(vk::Extent3D { width, height, depth: 1 })
@@ -1482,24 +1543,28 @@ fn create_image(
     };
     unsafe { device.bind_image_memory(image, memory, 0)? };
 
-    let view = unsafe {
-        device.create_image_view(
-            &vk::ImageViewCreateInfo::default()
-                .image(image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(format)
-                .subresource_range(vk::ImageSubresourceRange {
-                    aspect_mask: aspect,
-                    base_mip_level: 0,
-                    level_count: 1,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                }),
-            None,
-        )?
-    };
-
+    let view = create_view(device, image, format, aspect)?;
     Ok(Image { image, memory, view })
+}
+
+fn create_view(
+    device: &ash::Device,
+    image: vk::Image,
+    format: vk::Format,
+    aspect: vk::ImageAspectFlags,
+) -> Result<vk::ImageView> {
+    let info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(vk::ImageViewType::TYPE_2D)
+        .format(format)
+        .subresource_range(vk::ImageSubresourceRange {
+            aspect_mask: aspect,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        });
+    Ok(unsafe { device.create_image_view(&info, None)? })
 }
 
 unsafe fn destroy_image(device: &ash::Device, image: Image) {

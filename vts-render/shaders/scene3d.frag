@@ -13,10 +13,11 @@ void main() {
         discard;
     }
 
-    vec3 light_dir = normalize(vec3(0.4, 0.9, 0.6));
-    float ndotl = max(dot(normalize(in_normal), light_dir), 0.0);
-    float ambient = 0.55;
-    float shade = ambient + (1.0 - ambient) * ndotl;
+    // Soft two-tone shading. Anime textures already carry their own painted shadows, so the lit
+    // side stays at full brightness and the shaded side only tints, instead of going grey.
+    vec3 light_dir = normalize(vec3(0.35, 0.55, 0.80));
+    float lit = smoothstep(-0.25, 0.45, dot(normalize(in_normal), light_dir));
+    vec3 shade = mix(vec3(0.80, 0.74, 0.82), vec3(1.0), lit);
 
     out_color = vec4(tex.rgb * shade, 1.0);
 }

@@ -15,7 +15,7 @@
       - [x] avatar thumbnails (rendered on first load, cached in models/avatars/.thumbnails/)
       - [x] body-follows-head + idle breathing/sway (BodyDynamics, "Body motion" panel)
       - [ ] mDNS discovery for Wi-Fi
-      - [ ] embedded font
+      - [x] embedded font
       - [ ] Android companion app (separate repo - needs Android toolchain, not available here)
       - [ ] iOS companion app (separate repo - needs Xcode, not available here)
 

@@ -18,14 +18,37 @@ pub struct RgbaImage<'a> {
 /// `src` is degenerate (zero width/height) rather than panicking - callers may call this before
 /// any background/avatar frame has actually arrived yet.
 pub fn resize_nearest(src: &RgbaImage, dst_w: usize, dst_h: usize) -> Vec<u8> {
+    resize_region(src, (0, 0, src.width, src.height), dst_w, dst_h)
+}
+
+/// The largest centred region of a `src_w`x`src_h` image with the shape of `dst_w`x`dst_h`, as
+/// `(x, y, width, height)`: "cover" fitting, so an image is cropped rather than squashed.
+pub fn cover_region(src_w: usize, src_h: usize, dst_w: usize, dst_h: usize) -> (usize, usize, usize, usize) {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return (0, 0, src_w, src_h);
+    }
+    let (w, h) = if src_w * dst_h > src_h * dst_w {
+        ((src_h * dst_w / dst_h).max(1), src_h)
+    } else {
+        (src_w, (src_w * dst_h / dst_w).max(1))
+    };
+    ((src_w - w) / 2, (src_h - h) / 2, w, h)
+}
+
+fn resize_region(
+    src: &RgbaImage,
+    (rx, ry, rw, rh): (usize, usize, usize, usize),
+    dst_w: usize,
+    dst_h: usize,
+) -> Vec<u8> {
     let mut out = vec![0u8; dst_w * dst_h * 4];
     if src.width == 0 || src.height == 0 || dst_w == 0 || dst_h == 0 {
         return out;
     }
     for y in 0..dst_h {
-        let sy = (y * src.height) / dst_h;
+        let sy = ry + (y * rh) / dst_h;
         for x in 0..dst_w {
-            let sx = (x * src.width) / dst_w;
+            let sx = rx + (x * rw) / dst_w;
             let si = (sy * src.width + sx) * 4;
             let di = (y * dst_w + x) * 4;
             out[di..di + 4].copy_from_slice(&src.rgba[si..si + 4]);
@@ -52,10 +75,12 @@ pub fn composite_over(bg: &mut [u8], fg: &[u8], width: usize, height: usize) {
     }
 }
 
-/// Resizes both layers to `out_w`x`out_h` and composites the avatar over the background,
+/// Resizes both layers to `out_w`x`out_h` and composites the avatar over the background (cropped
+/// to fit, never stretched; the avatar is already rendered at the output's shape),
 /// returning one opaque RGBA8 buffer ready to hand to `VirtualCameraWriter::write_frame`.
 pub fn composite_frame(background: &RgbaImage, avatar: &RgbaImage, out_w: usize, out_h: usize) -> Vec<u8> {
-    let mut out = resize_nearest(background, out_w, out_h);
+    let region = cover_region(background.width, background.height, out_w, out_h);
+    let mut out = resize_region(background, region, out_w, out_h);
     let avatar_resized = resize_nearest(avatar, out_w, out_h);
     composite_over(&mut out, &avatar_resized, out_w, out_h);
     out
@@ -64,6 +89,24 @@ pub fn composite_frame(background: &RgbaImage, avatar: &RgbaImage, out_w: usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cover_region_crops_the_long_side_and_stays_centred() {
+        assert_eq!(cover_region(1600, 900, 1280, 720), (0, 0, 1600, 900));
+        assert_eq!(cover_region(1000, 1000, 1280, 720), (0, 219, 1000, 562));
+        assert_eq!(cover_region(2000, 500, 1280, 720), (556, 0, 888, 500));
+        assert_eq!(cover_region(0, 10, 1280, 720), (0, 0, 0, 10));
+    }
+
+    #[test]
+    fn a_tall_background_is_cropped_not_squashed() {
+        // Red, green, blue rows; a 1x1 output must come from the middle one.
+        let src = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255];
+        let bg = RgbaImage { width: 1, height: 3, rgba: &src };
+        let clear = [0u8; 4];
+        let avatar = RgbaImage { width: 1, height: 1, rgba: &clear };
+        assert_eq!(composite_frame(&bg, &avatar, 1, 1), vec![0, 255, 0, 255]);
+    }
 
     #[test]
     fn resize_nearest_upsamples_a_single_pixel_to_fill_the_target() {

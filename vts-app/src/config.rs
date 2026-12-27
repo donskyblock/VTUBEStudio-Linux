@@ -10,10 +10,10 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use vts_render::BackdropStyle;
+use vts_render::{BackdropStyle, Framing};
 
 use crate::calibration::{BodyDynamics, TrackingCalibration};
-use crate::{BackgroundMode, TrackingSource};
+use crate::state::{BackgroundMode, TrackingSource};
 
 /// Everything persisted between runs. `#[serde(default)]` throughout so a config written by an
 /// older build (missing fields) still loads.
@@ -44,6 +44,38 @@ pub struct AppConfig {
 
     /// User-saved scene presets (background + idle pose), shown in the Scene tab.
     pub scene_presets: Vec<ScenePreset>,
+
+    /// Where the camera frames the avatar.
+    pub framing: FramingConfig,
+}
+
+/// Serializable mirror of `vts_render::Framing`, for the same reason as [`BackdropStyleConfig`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FramingConfig {
+    pub zoom: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Default for FramingConfig {
+    fn default() -> Self {
+        crate::ui::FRAMINGS[crate::ui::DEFAULT_FRAMING].1.into()
+    }
+}
+
+impl From<Framing> for FramingConfig {
+    fn from(f: Framing) -> Self {
+        Self { zoom: f.zoom, x: f.x, y: f.y }
+    }
+}
+
+impl From<FramingConfig> for Framing {
+    /// A hand-edited file can hold anything; keep the avatar findable.
+    fn from(f: FramingConfig) -> Self {
+        let ok = |v: f32, lo, hi, fallback| if v.is_finite() { v.clamp(lo, hi) } else { fallback };
+        Self { zoom: ok(f.zoom, 0.5, 8.0, 1.0), x: ok(f.x, -1.0, 1.0, 0.0), y: ok(f.y, -1.0, 1.0, 0.0) }
+    }
 }
 
 /// A named bundle of scene settings the user can save and re-apply from the Scene tab.
@@ -70,6 +102,7 @@ impl Default for AppConfig {
             background: BackgroundConfig::default(),
             vcam_device: "/dev/video42".to_string(),
             scene_presets: Vec::new(),
+            framing: FramingConfig::default(),
         }
     }
 }
@@ -124,7 +157,8 @@ impl Default for BackgroundConfig {
         Self {
             mode: BackgroundModeChoice::Backdrop,
             // Matches the app's built-in default (SOLID_PRESETS[2], "Charcoal").
-            backdrop: BackdropStyleConfig::Solid { rgb: [30, 30, 34] },
+            // "Midnight" from vts_render::GRADIENT_PRESETS.
+            backdrop: BackdropStyleConfig::Gradient { from: [10, 10, 30], to: [50, 20, 90], angle_deg: 45.0 },
             video_path: None,
             image_path: None,
         }
@@ -238,6 +272,12 @@ mod tests {
         let back: AppConfig = toml::from_str(&text).unwrap();
         assert_eq!(cfg, back);
         assert_eq!(back.scene_presets[0].name, "Green screen");
+    }
+
+    #[test]
+    fn a_broken_framing_is_pulled_back_into_view() {
+        let f: Framing = FramingConfig { zoom: f32::NAN, x: 40.0, y: -9.0 }.into();
+        assert_eq!(f, Framing { zoom: 1.0, x: 1.0, y: -1.0 });
     }
 
     #[test]

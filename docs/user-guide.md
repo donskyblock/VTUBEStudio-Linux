@@ -1,85 +1,96 @@
 # User guide
 
-The window is the avatar over the background; the floating **VTube Studio** panel has the
-controls, split into four tabs.
+![The app window](screenshot.png)
 
-## Scene tab
+The big picture is the **stage**: exactly the 16:9 shot the virtual camera sends. The buttons on
+the far left open a panel next to it. The bar under the stage has the things you need while
+streaming: tracking, recenter, framing and **Go live**.
 
-**Background**
+**Framing the shot.** Drag the avatar to move it, scroll or pinch to zoom, and double-click to
+reset. **Full**, **Waist**, **Bust** and **Face** jump to a set distance.
 
-- **Backdrop** — procedural solid colours and gradients. No files, instant.
-- **Video/GIF file** — any `mp4 / mov / webm / mkv / gif / avi`, decoded and looped.
-- **Image** — a still `png / jpg / …`.
+| Key | Does |
+|---|---|
+| `H` | hides or shows the panel |
+| `R` | recenters your head |
+| `L` | turns the virtual camera on or off |
 
-The last background is restored on the next run (the file path for video/image, the exact style
-for backdrops).
+The button at the bottom left switches between the dark theme, the light theme and your system's.
 
-**Scene presets** — "Save current" bundles the current background + idle pose under a name.
-Click a preset to re-apply it. Presets are saved in the config file.
+## Avatar
 
-**Avatar**
+- **Import a model** copies a `.vrm`, `.glb` or `.gltf` into `models/avatars/` and loads it.
+- Click a tile to switch models. Hover over an imported one for its delete button, which removes the
+  copy in the library after asking.
+- **Placeholder** is a simple built-in figure, handy for checking that everything runs.
+- **Default** is the file at `assets/default_avatar.vrm`. Replace it to change what loads first.
+- **Idle pose** is how the avatar stands when nothing is tracking its arms.
 
-- **Import…** copies a `.vrm` / `.glb` / `.gltf` into `models/avatars/` and loads it.
-- The list shows every imported model with a preview thumbnail (generated the first time the
-  model is loaded). Click to switch; **×** deletes the file.
-- **Placeholder** loads the built-in procedural avatar.
-- To set a startup default without importing, drop a file at `assets/default_avatar.vrm`.
+## Scene
 
-**Idle pose** — the base pose that fills in whatever tracking isn't driving (e.g. arms, when only
-the face is tracked).
+- **Colour**: gradients and solid colours, including green and blue for keying.
+- **Video**: loops an `mp4`, `mov`, `webm`, `mkv`, `avi` or `gif`.
+- **Image**: any still picture. Videos and pictures are cropped to fit, never stretched.
+- **Saved scenes** store the background and idle pose under a name, so you can switch back in one
+  click.
 
-## Tracking tab
+Your last background comes back the next time you start the app.
 
-**Source** — **Webcam** or **Phone**. Each source keeps its own calibration.
+## Tracking
+
+Pick **Webcam** or **Phone** at the top. Each one keeps its own head calibration. The drawn face
+shows what the tracker sees without putting your own face on screen; the eye button shows the
+camera picture instead.
 
 ### Webcam
 
-Run `scripts/setup_mediapipe.sh` once (creates a Python venv, downloads the models). Then pick
-your camera and press **Start**. "Also track body" adds a rough arm/chest estimate from the same
-camera — no depth, so treat it as approximate.
+Run `scripts/setup_mediapipe.sh` once. It needs Python 3.12, makes a private environment inside the
+project folder and downloads Google's tracking models. Then choose your camera and press **Start
+tracking**. The video is processed on your computer and never leaves it.
+
+**Follow my arms too** adds a rough estimate of your arms from the same camera. One camera has no
+sense of depth, so treat it as approximate.
 
 ### Phone
 
-Press **Start listening**. The desktop listens on TCP port 21500 (editable).
+The phone companion apps aren't out yet. The desktop side is finished and the format is published
+in [`phone-protocol.md`](phone-protocol.md), so you can write your own.
 
-- **USB (Android):** tick **ADB reverse tunnel**. With `adb` installed and the phone plugged in
-  with USB debugging on, the desktop sets up the tunnel automatically; point the companion app at
+Press **Wait for a phone**. The app listens on TCP port 21500, which you can change.
+
+- **Android over USB**: install `adb`, turn on USB debugging, plug the phone in and switch on
+  **Android over USB**. Point the phone at `127.0.0.1:21500`.
+- **iPhone over USB**: run `iproxy 21500 21500` (from `libimobiledevice`), then point the phone at
   `127.0.0.1:21500`.
-- **USB (iOS):** run `iproxy 21500 21500` (from `libimobiledevice`) yourself, then point the app
-  at `127.0.0.1:21500`.
-- **Wi-Fi:** point the app at one of the `<ip>:<port>` addresses shown while waiting for a
-  connection (there's a copy button).
+- **Wi-Fi**: point the phone at one of the addresses shown in the panel.
 
-The companion apps are separate projects; the wire protocol they speak is
-[`phone-protocol.md`](phone-protocol.md).
+### Head calibration
 
-### Head calibration (shared)
-
-- **Recenter** — makes your current head pose the neutral one.
-- **smoothing** — 0 follows instantly, higher is more damped.
-- Per-axis **yaw / pitch / roll**: enable, invert, and a gain (sensitivity) multiplier.
-- The webcam source ships with yaw and roll mirrored (so it behaves like a mirror); the phone
-  source does the mirroring on-device, so it ships with no inversion.
+- **Recenter** makes the way you're facing now the avatar's straight ahead.
+- **Smoothing**: 0 follows you instantly, higher is steadier.
+- **Turn**, **Nod** and **Tilt** can each be switched off, flipped, or made stronger or weaker.
 
 ### Body motion
 
-Secondary motion applied on top of everything, with any source or none:
+- **Lean with my head** sets how far the neck, chest and spine follow your head.
+- **Breathing and sway** keeps the avatar moving gently while you sit still.
 
-- **torso follows head** — how far the neck/chest/spine lean into the direction your head turns.
-- **idle breathing / sway** — subtle always-on motion so the avatar isn't frozen.
+## Output
 
-## Output tab
+The virtual camera shows up in OBS, Discord and browsers like any other webcam, with your avatar and
+background and none of the controls.
 
-**Virtual Camera** writes the composited background + avatar (no UI) to a `v4l2loopback` device.
-Run `sudo scripts/setup_v4l2loopback.sh` once, set the device path (default `/dev/video42`), press
-**Start**, and pick that device as your camera in OBS / Discord / a browser.
+1. Run `sudo scripts/setup_v4l2loopback.sh` once.
+2. Press **Go live**.
+3. Pick **VTube Studio Linux** (`/dev/video42`) as the camera in the other app.
 
-## Diagnostics tab
+## Status
 
-Render rate, a status pill per subsystem (green = running, amber = waiting, red = failed), the
-live head yaw/pitch/roll, the phone protocol version, and the path to your settings file.
+Shows the frame rate, what's running, and the reason if something failed. The settings file's
+location and the phone protocol version are at the bottom.
 
 ## Settings file
 
-`~/.config/vts-studio/config.toml` — written a moment after any change and on exit. Human-editable
-TOML; a missing or broken file just resets to defaults. Delete it to start fresh.
+`~/.config/vts-studio/config.toml` is written a moment after any change and when you quit. You can
+edit it by hand. If it's missing or broken, the app starts with the defaults. Delete it to start
+fresh.
